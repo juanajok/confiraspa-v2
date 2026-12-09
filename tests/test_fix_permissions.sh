@@ -38,6 +38,14 @@ assert_accept "/media/WDElements/Series" "/media/WDElements/Series aceptado"
 ln -s / "$TMP/link_to_root"
 assert_reject "$TMP/link_to_root" "symlink a / rechazado (realpath)"
 
+# Árboles de ZascArr: rechazados ellos y todo lo que cuelga (prefijo), también vía symlink
+assert_reject "/opt/zascarr"                "/opt/zascarr rechazado (código de root de ZascArr)"
+assert_reject "/opt/zascarr/zascarr/scripts" "/opt/zascarr/... rechazado (prefijo)"
+assert_reject "/var/lib/zascarr/postgres"   "/var/lib/zascarr/... rechazado (datos de ZascArr)"
+assert_accept "/opt/zascarr-otro"           "/opt/zascarr-otro aceptado (no es el prefijo)"
+ln -s /var/lib/zascarr "$TMP/link_to_zascarr_data"
+assert_reject "$TMP/link_to_zascarr_data/covers" "symlink a /var/lib/zascarr rechazado (realpath)"
+
 # --- 2. setgid (20.2) ---
 mkdir -p "$TMP/perms/d2775" "$TMP/perms/d775" "$TMP/perms/d755"
 chmod 2775 "$TMP/perms/d2775"

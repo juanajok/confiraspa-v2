@@ -56,6 +56,18 @@ readonly BLACKLISTED_PATHS=(
     "/opt" "/tmp" "/boot" "/dev" "/proc" "/sys" "/run"
 )
 
+# SECURITY: árboles que gestiona otro instalador y que nunca se procesan, ni
+# ellos ni nada por debajo (la lista de arriba solo compara la ruta exacta).
+# ZascArr deja su código y su configuración a nombre de root a propósito: el
+# usuario de servicio (ARR_USER) lo comparten Sonarr, Transmission…, y un chown
+# a ese usuario les dejaría modificar lo que root ejecuta. Sus datos
+# (/var/lib/zascarr) tienen propietarios distintos por carpeta (PostgreSQL,
+# portadas…) que un chown recursivo rompería.
+readonly BLACKLISTED_PREFIXES=(
+    "${ZASCARR_ROOT:-/opt/zascarr}"
+    "${ZASCARR_DATA_DIR:-/var/lib/zascarr}"
+)
+
 # --- Validar que una ruta es segura para chown/chmod recursivo ---
 # FIX 20.3: blacklist canónica + realpath (resuelve symlinks) + freno a
 # profundidad 0-1 (exige al menos /media/ALGO).
@@ -71,6 +83,16 @@ is_safe_path() {
     local blacklisted
     for blacklisted in "${BLACKLISTED_PATHS[@]}"; do
         if [[ "${resolved}" == "${blacklisted}" ]]; then
+            return 1
+        fi
+    done
+
+    local prefix
+    for prefix in "${BLACKLISTED_PREFIXES[@]}"; do
+        [[ -z "${prefix}" ]] && continue
+        # Mismo criterio que la ruta: el prefijo también se resuelve (symlinks).
+        prefix="$(realpath -m "${prefix}" 2>/dev/null)" || return 1
+        if [[ "${resolved}" == "${prefix}" || "${resolved}" == "${prefix}/"* ]]; then
             return 1
         fi
     done

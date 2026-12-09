@@ -45,6 +45,7 @@ readonly MAPA_SERVICIOS=(
     "TRANSMISSION_WEB_PORT|Transmission"
     "PLEX_PORT|Plex"
     "AMULE_WEB_PORT|aMule WebUI"
+    "ZASCARR_MONITOR_PORT|ZascArr"
 )
 
 TEMP_DIR=""
@@ -94,6 +95,15 @@ configurar_monitores() {
     execute_cmd "mkdir -p '${MONITOR_DIR}'" "Asegurando directorio de monitores de Webmin"
 
     TEMP_DIR="$(mktemp -d)"
+
+    # ZascArr no tiene puerto en .env: es fijo (8000) en su docker-compose.yml
+    # y no se puede cambiar desde Confiraspa. El monitor solo se crea si ZascArr
+    # está instalado (existe su .env); si se desinstala, la limpieza de monitores
+    # obsoletos de más abajo lo retira.
+    if [[ -f "${ZASCARR_ROOT:-/opt/zascarr}/.env" ]]; then
+        # shellcheck disable=SC2034  # se lee de forma indirecta (${!var_name})
+        ZASCARR_MONITOR_PORT="8000"
+    fi
 
     local entry var_name desc port target_id candidate_file target_file
     local -a desired_ids=()
