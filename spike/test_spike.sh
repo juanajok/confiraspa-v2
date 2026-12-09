@@ -5,8 +5,10 @@ set -euo pipefail
 SPIKE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SPIKE_DIR"
 
-export CONFIRASPA_EXECUTOR_SOCKET="$(mktemp -u /tmp/confiraspa-executor.XXXXXX.sock)"
-export CONFIRASPA_JOB_DB="$(mktemp -u /tmp/confiraspa-jobs.XXXXXX.db)"
+CONFIRASPA_EXECUTOR_SOCKET="$(mktemp -u /tmp/confiraspa-executor.XXXXXX.sock)"
+export CONFIRASPA_EXECUTOR_SOCKET
+CONFIRASPA_JOB_DB="$(mktemp -u /tmp/confiraspa-jobs.XXXXXX.db)"
+export CONFIRASPA_JOB_DB
 export CONFIRASPA_API_PORT="18080"
 export CONFIRASPA_EXEC_TIMEOUT="3"      # para poder probar el timeout rápido
 export CONFIRASPA_CONN_TIMEOUT="2"      # para probar cliente que no termina

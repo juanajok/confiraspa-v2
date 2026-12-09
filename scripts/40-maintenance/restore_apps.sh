@@ -15,8 +15,10 @@ IFS=$'\n\t'
 # ===========================================================================
 # CABECERA UNIVERSAL
 # ===========================================================================
-readonly SCRIPT_NAME="$(basename "$0")"
-readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_NAME="$(basename "$0")"
+readonly SCRIPT_NAME
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR
 
 if [[ -z "${REPO_ROOT:-}" ]]; then
     REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -207,7 +209,8 @@ restore_from_zip() {
         fi
 
         local live_file="${restore_dir}/${file}"
-        local extracted="${extract_tmp}/$(basename "${file}")"
+        local extracted
+        extracted="${extract_tmp}/$(basename "${file}")"
 
         # SECURITY (4.2): rechazar entradas que no sean ficheros regulares. Un
         # symlink plantado en el ZIP + chown/chmod/sed -i = primitiva de root local.

@@ -17,7 +17,8 @@ export UTILS_VERSION="1.5.0"
 
 # Detectar directorios base
 if [ -z "${INSTALL_DIR:-}" ]; then
-    export INSTALL_DIR="$(dirname "$(dirname "$(realpath "${BASH_SOURCE[0]}")")")"
+    INSTALL_DIR="$(dirname "$(dirname "$(realpath "${BASH_SOURCE[0]}")")")"
+    export INSTALL_DIR
 fi
 export CONFIG_DIR="${INSTALL_DIR}/configs"
 export LOG_DIR="${INSTALL_DIR}/logs"
@@ -44,7 +45,8 @@ _log_print() {
     local level="$1"
     local color="$2"
     local message="$3"
-    local timestamp=$(date +'%Y-%m-%d %H:%M:%S')
+    local timestamp
+    timestamp=$(date +'%Y-%m-%d %H:%M:%S')
     
     # CORRECCIÓN C3/BASH: Uso seguro de BASH_SOURCE para evitar error 'unbound variable'
     local caller="${BASH_SOURCE[2]-}"
@@ -95,7 +97,8 @@ setup_paths() {
     mkdir -p "$CONFIG_DIR" "$LOG_DIR"
     chmod 755 "$LOG_DIR"
     if [[ -z "$LOG_FILE" ]]; then
-        local script_name=$(basename "$0" .sh)
+        local script_name
+        script_name=$(basename "$0" .sh)
         LOG_FILE="${LOG_DIR}/${script_name}.log"
         touch "$LOG_FILE"
         chmod 640 "$LOG_FILE"
@@ -138,7 +141,10 @@ check_disk_space() {
 }
 
 get_system_arch() {
-    local arch=$(dpkg --print-architecture)
+    local arch
+    # Fallo de dpkg => "unknown" (rama *), igual que con `local arch=$(...)`;
+    # separar la declaración (SC2155) no debe convertirlo en un abort por set -e.
+    arch=$(dpkg --print-architecture) || arch=""
     case "$arch" in
         amd64) echo "x64" ;;
         arm64) echo "arm64" ;;
@@ -231,7 +237,8 @@ run_check() {
 create_backup() {
     local file="$1"
     if [[ -f "$file" ]]; then
-        local backup="${file}.bak.$(date +%Y%m%d_%H%M%S)"
+        local backup
+        backup="${file}.bak.$(date +%Y%m%d_%H%M%S)"
         log_info "Backup: $(basename "$file") -> $(basename "$backup")"
         cp -a "$file" "$backup"
     fi
