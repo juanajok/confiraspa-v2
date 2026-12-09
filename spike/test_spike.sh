@@ -21,6 +21,8 @@ fail=0
 pass() { echo "OK   $1"; }
 failm() { echo "FAIL $1"; fail=1; }
 
+# Se invoca desde el trap EXIT (indirecto: SC2329).
+# shellcheck disable=SC2329
 cleanup() {
     kill "$API_PID" "$EXEC_PID" 2>/dev/null || true
     rm -f "$SOCK" "$CONFIRASPA_JOB_DB"
@@ -32,17 +34,17 @@ python3 api.py & API_PID=$!
 sleep 1.5
 
 # --- 1. Permisos del socket (0660) ---
-[ "$(stat -c '%a' "$SOCK")" = "660" ] && pass "socket con permisos 0660" || failm "permisos = $(stat -c '%a' "$SOCK")"
+if [ "$(stat -c '%a' "$SOCK")" = "660" ]; then pass "socket con permisos 0660"; else failm "permisos = $(stat -c '%a' "$SOCK")"; fi
 
 # --- 2. app_id desconocido → 404 ---
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/v1/apps/foo/install")
-[ "$code" = "404" ] && pass "app_id desconocido → 404" || failm "app desconocido devolvió $code"
+if [ "$code" = "404" ]; then pass "app_id desconocido → 404"; else failm "app desconocido devolvió $code"; fi
 
 # --- 3. Instalación (catálogo) → success ---
 jid=$(curl -s -X POST "$BASE/api/v1/apps/plex/install" | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
 sleep 3
 st=$(curl -s "$BASE/api/v1/jobs/$jid" | python3 -c 'import sys,json; print(json.load(sys.stdin)["status"])')
-[ "$st" = "success" ] && pass "app.install(plex) → success" || failm "install quedó '$st'"
+if [ "$st" = "success" ]; then pass "app.install(plex) → success"; else failm "install quedó '$st'"; fi
 
 # --- 4. Redacción de secretos ---
 jid=$(curl -s -X POST "$BASE/api/v1/echo" -d '{"message":"hola password=supersecreto https://u:pass@host/x"}' | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
@@ -63,7 +65,7 @@ if ! grep -q 'supersecreto-no-persistir' <<< "$params"; then pass "params sensib
 # --- 6. Body HTTP demasiado grande → 413 ---
 BIG=$(python3 -c 'print("x"*70000)')
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/v1/echo" -d "{\"message\":\"$BIG\"}")
-[ "$code" = "413" ] && pass "body HTTP enorme → 413" || failm "body enorme devolvió $code"
+if [ "$code" = "413" ]; then pass "body HTTP enorme → 413"; else failm "body enorme devolvió $code"; fi
 
 # --- 7. Truncado de salida masiva (op 'spew' genera 200 KB) ---
 jid=$(curl -s -X POST "$BASE/api/v1/spew" | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
@@ -99,6 +101,8 @@ PY
 if grep -q 'desconocida' <<< "$resp"; then pass "operación desconocida rechazada"; else failm "op desconocida: $resp"; fi
 
 # --- 11. Límite de concurrencia ---
+# jid1 solo ocupa el hueco de concurrencia; no se consulta después.
+# shellcheck disable=SC2034
 jid1=$(curl -s -X POST "$BASE/api/v1/apps/plex/install" | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
 jid2=$(curl -s -X POST "$BASE/api/v1/apps/plex/install" | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
 sleep 1
@@ -110,7 +114,7 @@ sleep 3
 jid=$(curl -s -X POST "$BASE/api/v1/fail" | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
 sleep 1
 rc=$(curl -s "$BASE/api/v1/jobs/$jid" | python3 -c 'import sys,json; print(json.load(sys.stdin)["exit_code"])')
-[ "$rc" != "0" ] && pass "op fail → job failed (exit=$rc)" || failm "fail no falló: exit=$rc"
+if [ "$rc" != "0" ]; then pass "op fail → job failed (exit=$rc)"; else failm "fail no falló: exit=$rc"; fi
 
 # --- 13. Timeout de ejecución (op 'slow', EXEC_TIMEOUT=3) ---
 jid=$(curl -s -X POST "$BASE/api/v1/slow" | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
@@ -156,8 +160,8 @@ import sqlite3, sys
 c = sqlite3.connect(sys.argv[1]); print(c.execute("SELECT status FROM jobs WHERE id='j_pend'").fetchone()[0]); c.close()
 PY
 )
-[ "$st_run" = "failed" ] && pass "job 'running' obsoleto → failed" || failm "running quedó '$st_run'"
-[ "$st_pend" = "failed" ] && pass "job 'pending' huérfano → failed" || failm "pending quedó '$st_pend'"
+if [ "$st_run" = "failed" ]; then pass "job 'running' obsoleto → failed"; else failm "running quedó '$st_run'"; fi
+if [ "$st_pend" = "failed" ]; then pass "job 'pending' huérfano → failed"; else failm "pending quedó '$st_pend'"; fi
 
 echo ""
 if [ "$fail" -eq 0 ]; then echo "PASS: todos los asserts."; else echo "FAIL: hay asserts en rojo."; fi

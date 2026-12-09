@@ -63,6 +63,8 @@ if [ -f "$TARGET_CONF" ]; then
 fi
 
 # Inyección de variables
+# Lista SHELL-FORMAT de envsubst: las comillas simples son intencionadas.
+# shellcheck disable=SC2016
 envsubst '${ARR_USER} ${ARR_GROUP} ${PATH_BACKUP} ${DIR_TORRENTS}' \
     < "$TEMPLATE_FILE" | execute_cmd "tee $TARGET_CONF" > /dev/null
 

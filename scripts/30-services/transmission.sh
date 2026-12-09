@@ -121,6 +121,8 @@ log_info "Generando settings.json desde plantilla..."
 TMP_CONF="$(mktemp)"
 trap 'rm -f "${TMP_CONF:-}"' EXIT
 
+# Lista SHELL-FORMAT de envsubst: las comillas simples son intencionadas.
+# shellcheck disable=SC2016
 envsubst '${DIR_TORRENTS} ${DIR_INCOMPLETE} ${TRANSMISSION_USER} ${TRANSMISSION_PASS} ${TRANSMISSION_PEER_PORT} ${TRANSMISSION_WEB_PORT}' \
     < "$TEMPLATE_FILE" > "$TMP_CONF"
 

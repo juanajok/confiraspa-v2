@@ -2,6 +2,7 @@
 # lib/colors.sh
 # Definición de colores para la terminal
 # Se carga con `source` desde lib/utils.sh; las variables se usan allí (SC2034).
+# shellcheck disable=SC2034
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[0;33m'

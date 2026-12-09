@@ -8,6 +8,8 @@ IFS=$'\n\t'
 # ===========================================================================
 # CABECERA UNIVERSAL
 # ===========================================================================
+# Cabecera universal: SCRIPT_NAME se mantiene aunque este script no lo use.
+# shellcheck disable=SC2034
 SCRIPT_NAME="$(basename "$0")"
 readonly SCRIPT_NAME
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -110,6 +112,8 @@ EOF
     export AMULE_WEB_PASS_MD5="${amule_web_pass_md5}"
 
     local candidate_conf="${work_dir}/amule.conf"
+    # Lista SHELL-FORMAT de envsubst: las comillas simples son intencionadas.
+    # shellcheck disable=SC2016
     envsubst '${AMULE_HOME} ${DIR_TORRENTS} ${DIR_TORRENTS_TEMP} ${HOSTNAME} ${AMULE_PASS_MD5} ${AMULE_WEB_PASS_MD5}' \
         < "${TEMPLATE_FILE}" > "${candidate_conf}"
 

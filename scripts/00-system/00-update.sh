@@ -110,10 +110,8 @@ configure_unattended_origins() {
     temp_dir="$(mktemp -d)"
     local candidate="${temp_dir}/52confiraspa-unattended"
 
-    # Detectar versión de Debian para la config
-    local distro_codename
-    distro_codename=$(lsb_release -sc 2>/dev/null) || distro_codename="bookworm"
-
+    # ${distro_id}/${distro_codename} del heredoc son literales: los expande
+    # unattended-upgrades, no el shell (heredoc con 'EOF').
     cat > "${candidate}" <<'EOF'
 // Configuración gestionada por Confiraspa
 // Sobrescribe valores por defecto de unattended-upgrades.

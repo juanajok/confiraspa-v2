@@ -92,6 +92,8 @@ render_cron_block() {
 
     {
         echo "${MARKER_BEGIN}"
+        # Lista SHELL-FORMAT de envsubst: las comillas simples son intencionadas.
+        # shellcheck disable=SC2016
         envsubst '${CONFIRASPA_ROOT}' < "${SOURCE_FILE}"
         echo "${MARKER_END}"
     } > "${rendered}"

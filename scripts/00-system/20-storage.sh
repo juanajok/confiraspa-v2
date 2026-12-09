@@ -178,9 +178,11 @@ merge_managed_block_into_fstab() {
             !skip        { print }
         ' "${current_fstab}" > "${output_fstab}"
 
-    printf '\n' >> "${output_fstab}"
-    cat "${managed_block}" >> "${output_fstab}"
-    printf '\n' >> "${output_fstab}"
+    {
+        printf '\n'
+        cat "${managed_block}"
+        printf '\n'
+    } >> "${output_fstab}"
 }
 
 validate_fstab_candidate() {

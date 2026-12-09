@@ -205,6 +205,8 @@ initialize_library() {
         if [[ -x "${CALIBREDB_BINARY}" ]]; then
             # calibredb puede fallar legítimamente en primera instalación si faltan dependencias Qt. 
             # Ejecutamos con sudo -u para que metadata.db nazca con permisos correctos.
+            # El redirect al log lo abre root (este script), no GUI_USER: es lo buscado.
+            # shellcheck disable=SC2024
             if sudo -u "${GUI_USER}" "${CALIBREDB_BINARY}" add --with-library "${LIBRARY_PATH}" --empty >> "${LOG_FILE:-/dev/null}" 2>&1; then
                 log_success "Biblioteca inicializada."
             else

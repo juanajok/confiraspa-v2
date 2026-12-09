@@ -27,7 +27,7 @@ readonly VNC_PORT_WAYLAND="5900"
 detect_display_server() {
     if [[ -f /etc/xdg/wayfire.ini ]] || [[ -f /etc/xdg/labwc/rc.xml ]]; then
         echo "wayland"
-    elif grep -qE 'wayfire|labwc' < <(ps -e); then
+    elif pgrep 'wayfire|labwc' >/dev/null; then
         echo "wayland"
     else
         echo "x11"

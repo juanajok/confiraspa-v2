@@ -19,12 +19,14 @@ trap 'rm -rf "${TMP}"' EXIT
 fail=0
 
 # --- Extraer BLACKLISTED_PATHS + is_safe_path ---
+# Stub que invoca is_safe_path, extraída con eval (indirecto: SC2329).
+# shellcheck disable=SC2329
 log_warning() { :; }   # stub: is_safe_path usa log_warning si realpath falla
 fn="$(awk '/^readonly BLACKLISTED_PATHS=/{f=1} f{print} /^}$/{if(f) exit}' "$SCRIPT")"
 eval "$fn"
 
-assert_reject() { is_safe_path "$1" >/dev/null 2>&1 && { echo "FAIL $2 (aceptado, debía rechazar)"; fail=1; } || echo "OK   $2"; }
-assert_accept() { is_safe_path "$1" >/dev/null 2>&1 && echo "OK   $2" || { echo "FAIL $2 (rechazado, debía aceptar)"; fail=1; }; }
+assert_reject() { if is_safe_path "$1" >/dev/null 2>&1; then echo "FAIL $2 (aceptado, debía rechazar)"; fail=1; else echo "OK   $2"; fi; }
+assert_accept() { if is_safe_path "$1" >/dev/null 2>&1; then echo "OK   $2"; else echo "FAIL $2 (rechazado, debía aceptar)"; fail=1; fi; }
 
 # --- 1. is_safe_path (20.3) ---
 assert_reject "/"                      "/ rechazado"
@@ -57,13 +59,15 @@ fi
 find "$TMP/perms" -xdev -mindepth 1 -type d ! -perm -2000 ! -perm 775 -exec chmod 775 {} +
 mode2775="$(stat -c '%a' "$TMP/perms/d2775")"
 mode755="$(stat -c '%a' "$TMP/perms/d755")"
-[[ "$mode2775" == "2775" ]] && echo "OK   dir 2775 conserva setgid ($mode2775)" || { echo "FAIL 2775 perdió setgid: $mode2775"; fail=1; }
-[[ "$mode755" == "775" ]]   && echo "OK   dir 755 corregido a 775 ($mode755)" || { echo "FAIL 755 no corregido: $mode755"; fail=1; }
+if [[ "$mode2775" == "2775" ]]; then echo "OK   dir 2775 conserva setgid ($mode2775)"; else echo "FAIL 2775 perdió setgid: $mode2775"; fail=1; fi
+if [[ "$mode755" == "775" ]]; then echo "OK   dir 755 corregido a 775 ($mode755)"; else echo "FAIL 755 no corregido: $mode755"; fail=1; fi
 
 # --- 3. -xdev (5.1) ---
-grep -qE 'find .* -xdev' "$SCRIPT" && grep -qE '\-xdev' "$SCRIPT" \
-    && echo "OK   find/chown usan -xdev" \
-    || { echo "FAIL falta -xdev en los comandos find/chown"; fail=1; }
+if grep -qE 'find .* -xdev' "$SCRIPT" && grep -qE '\-xdev' "$SCRIPT"; then
+    echo "OK   find/chown usan -xdev"
+else
+    echo "FAIL falta -xdev en los comandos find/chown"; fail=1
+fi
 
 echo ""
 if [[ "$fail" -eq 0 ]]; then

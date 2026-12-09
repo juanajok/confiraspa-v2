@@ -15,7 +15,10 @@ readonly REPO_ROOT
 readonly PLEX_SERVICE="plexmediaserver"
 readonly PLEX_USER="plex"
 readonly PLEX_REPO_FILE="/etc/apt/sources.list.d/plexmediaserver.list"
+# Reservadas para volver a signed-by cuando Plex abandone SHA-1 (NOTA TÉCNICA abajo).
+# shellcheck disable=SC2034
 readonly PLEX_KEYRING="/usr/share/keyrings/plexmediaserver.gpg"
+# shellcheck disable=SC2034
 readonly PLEX_KEY_URL="https://downloads.plex.tv/plex-keys/PlexSign.key"
 readonly PLEX_WEB_PORT="32400"
 readonly PLEX_DATA_DIR="/var/lib/plexmediaserver"
