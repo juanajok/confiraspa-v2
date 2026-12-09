@@ -47,8 +47,9 @@ IFS=$'\n\t'
 # ===========================================================================
 # CABECERA UNIVERSAL
 # ===========================================================================
-readonly SCRIPT_NAME="$(basename "${BASH_SOURCE[0]}")"
-readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_NAME="$(basename "${BASH_SOURCE[0]}")"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_NAME SCRIPT_DIR
 
 if [[ -z "${REPO_ROOT:-}" ]]; then
     REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -352,6 +353,8 @@ install_docker_repo() {
             || log_error "Retira a mano ${DOCKER_REPO_FILE} y ${DOCKER_KEYRING}."
         exit 1
     fi
+    # Estado compartido con ensure_package (lib/utils.sh): el índice ya está al día.
+    # shellcheck disable=SC2034
     APT_UPDATED=true
 }
 

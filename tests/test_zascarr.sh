@@ -8,6 +8,11 @@
 # ensure_package) se sustituyen tras cargar el script.
 #
 # Uso: bash tests/test_zascarr.sh
+#
+# SC2016: las aserciones se pasan entre comillas simples a propósito, para
+#         evaluarlas (eval) después de cada ejecución, no al escribirlas.
+# SC2329: los stubs y helpers se invocan desde el script cargado o vía eval.
+# shellcheck disable=SC2016,SC2329
 
 set -euo pipefail
 
