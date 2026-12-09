@@ -1,0 +1,7 @@
+# Configuración de ShellCheck para todo el repo (CI y local).
+#
+# SC1091 («Not following: ... was not specified as input»): los `source` usan
+# rutas calculadas en tiempo de ejecución (${REPO_ROOT}/lib/*.sh) y `.env`, que
+# está en .gitignore y no existe en CI. Las librerías de lib/ se analizan por sí
+# mismas como entradas independientes, así que no se pierde cobertura.
+disable=SC1091
