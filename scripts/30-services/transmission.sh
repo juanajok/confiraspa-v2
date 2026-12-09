@@ -84,7 +84,7 @@ fi
 log_info "Integrando usuario '$TM_USER' en grupo '$MEDIA_GROUP'..."
 
 # Idempotencia: Solo añadir si no pertenece ya
-if ! id -nG "$TM_USER" | grep -qw "$MEDIA_GROUP"; then
+if ! grep -qw "$MEDIA_GROUP" < <(id -nG "$TM_USER"); then
     execute_cmd "usermod -aG $MEDIA_GROUP $TM_USER" "Añadiendo usuario al grupo"
 fi
 

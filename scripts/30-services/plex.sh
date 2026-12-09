@@ -155,7 +155,7 @@ integrate_plex_with_nas() {
 
     # Grupo media — acceso a /media/WDElements sin chmod 777
     if [[ "${DRY_RUN}" != "true" ]]; then
-        if ! id -nG "${PLEX_USER}" | grep -qw "${media_group}"; then
+        if ! grep -qw "${media_group}" < <(id -nG "${PLEX_USER}"); then
             execute_cmd "usermod -aG '${media_group}' '${PLEX_USER}'" \
                 "Añadiendo plex al grupo ${media_group}"
         else
@@ -170,7 +170,7 @@ integrate_plex_with_nas() {
     local grp
     for grp in video render; do
         if getent group "${grp}" >/dev/null 2>&1; then
-            if [[ "${DRY_RUN}" != "true" ]] && id -nG "${PLEX_USER}" | grep -qw "${grp}" 2>/dev/null; then
+            if [[ "${DRY_RUN}" != "true" ]] && grep -qw "${grp}" < <(id -nG "${PLEX_USER}" 2>/dev/null); then
                 log_info "Usuario '${PLEX_USER}' ya pertenece al grupo '${grp}'."
                 continue
             fi

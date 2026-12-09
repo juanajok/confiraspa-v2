@@ -328,7 +328,7 @@ setup_user_and_permissions() {
     fi
 
     # Acceso a las bibliotecas de medios (sin chmod 777)
-    if ! id -nG "${SERVICE_NAME}" 2>/dev/null | grep -qw "${media_group}"; then
+    if ! grep -qw "${media_group}" < <(id -nG "${SERVICE_NAME}" 2>/dev/null); then
         execute_cmd "usermod -aG '${media_group}' '${SERVICE_NAME}'" \
             "Añadiendo ${SERVICE_NAME} al grupo ${media_group}"
     else

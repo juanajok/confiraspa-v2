@@ -154,7 +154,7 @@ get_ip_address() {
 # --- 5. GESTIÓN DE PAQUETES ---
 
 is_package_installed() {
-    dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q "install ok installed"
+    grep -q "install ok installed" < <(dpkg-query -W -f='${Status}' "$1" 2>/dev/null)
 }
 
 ensure_package() {

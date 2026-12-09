@@ -198,7 +198,7 @@ configure_apparmor() {
     fi
 
     # Comprobar si smbd ya está en modo complain
-    if aa-status 2>/dev/null | grep -A999 "complain mode" | grep -q "smbd"; then
+    if grep -q "smbd" < <(aa-status 2>/dev/null | grep -A999 "complain mode"); then
         log_info "AppArmor: smbd ya en modo complain."
         return 0
     fi
@@ -222,7 +222,7 @@ configure_mount_permissions() {
             # En NTFS (ntfs3), chown no tiene efecto real — los permisos se
             # gestionan vía mount options (uid/gid). Lo ejecutamos igualmente
             # para EXT4 y logamos el aviso para transparencia.
-            if mount | grep -q "${dir}.*ntfs"; then
+            if grep -q "${dir}.*ntfs" < <(mount); then
                 log_info "NTFS detectado en $(basename "${dir}") — permisos gestionados por mount options"
             fi
             execute_cmd "chown '${SAMBA_USER}:${SAMBA_GROUP}' '${dir}'" \

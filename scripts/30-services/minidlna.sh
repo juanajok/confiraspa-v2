@@ -308,7 +308,7 @@ post_checks() {
 
     # Smoke test 1: puerto 8200/TCP escuchando
     log_info "Smoke test: verificando puerto ${DLNA_PORT}/TCP..."
-    if ss -lntup 2>/dev/null | grep -q ":${DLNA_PORT}"; then
+    if grep -q ":${DLNA_PORT}" < <(ss -lntup 2>/dev/null); then
         log_success "Puerto ${DLNA_PORT}/TCP activo."
     else
         log_warning "Puerto ${DLNA_PORT}/TCP no aparece en ss. El servicio puede estar aún arrancando."

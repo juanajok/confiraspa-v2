@@ -185,7 +185,7 @@ restore_from_zip() {
 
     # SECURITY (4.2, defensa en profundidad): escanear el ZIP ANTES de extraer
     # nada. En 'unzip -Zl' las entradas symlink tienen el modo 'l' (lrwxrwxrwx).
-    if unzip -Zl "${latest_backup}" 2>/dev/null | grep -qE '^l'; then
+    if grep -qE '^l' < <(unzip -Zl "${latest_backup}" 2>/dev/null); then
         log_error "El ZIP '${latest_backup}' contiene entradas symlink. Abortando por seguridad."
         return 1
     fi

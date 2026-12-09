@@ -46,7 +46,7 @@ st=$(curl -s "$BASE/api/v1/jobs/$jid" | python3 -c 'import sys,json; print(json.
 jid=$(curl -s -X POST "$BASE/api/v1/echo" -d '{"message":"hola password=supersecreto https://u:pass@host/x"}' | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
 sleep 1
 out=$(curl -s "$BASE/api/v1/jobs/$jid" | python3 -c 'import sys,json; print(json.load(sys.stdin)["output"])')
-if echo "$out" | grep -q 'REDACTED' && ! echo "$out" | grep -q 'supersecreto' && ! echo "$out" | grep -q 'pass@host'; then
+if grep -q 'REDACTED' <<< "$out" && ! grep -q 'supersecreto' <<< "$out" && ! grep -q 'pass@host' <<< "$out"; then
     pass "salida con secretos redactados (password + URL)"
 else
     failm "redacción falló: $out"
@@ -56,7 +56,7 @@ fi
 jid=$(curl -s -X POST "$BASE/api/v1/echo" -d '{"message":"supersecreto-no-persistir"}' | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
 sleep 1
 params=$(curl -s "$BASE/api/v1/jobs/$jid" | python3 -c 'import sys,json; print(json.dumps(json.load(sys.stdin)["params"]))')
-if ! echo "$params" | grep -q 'supersecreto-no-persistir'; then pass "params sensibles no persistidos"; else failm "params filtrados: $params"; fi
+if ! grep -q 'supersecreto-no-persistir' <<< "$params"; then pass "params sensibles no persistidos"; else failm "params filtrados: $params"; fi
 
 # --- 6. Body HTTP demasiado grande → 413 ---
 BIG=$(python3 -c 'print("x"*70000)')
@@ -67,19 +67,19 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/v1/echo" -d "{\
 jid=$(curl -s -X POST "$BASE/api/v1/spew" | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
 sleep 1
 out=$(curl -s "$BASE/api/v1/jobs/$jid" | python3 -c 'import sys,json; print(json.load(sys.stdin)["output"])')
-if echo "$out" | grep -q 'truncado'; then pass "salida masiva truncada (acotada desde el origen)"; else failm "no truncó"; fi
+if grep -q 'truncado' <<< "$out"; then pass "salida masiva truncada (acotada desde el origen)"; else failm "no truncó"; fi
 
 # --- 8. Parámetros extra → rechazado ---
 jid=$(curl -s -X POST "$BASE/api/v1/echo" -d '{"message":"hi","extra":"x"}' | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
 sleep 1
 out=$(curl -s "$BASE/api/v1/jobs/$jid" | python3 -c 'import sys,json; print(json.load(sys.stdin)["output"])')
-echo "$out" | grep -q 'no permitidos' && pass "parámetros extra rechazados" || failm "extra: $out"
+if grep -q 'no permitidos' <<< "$out"; then pass "parámetros extra rechazados"; else failm "extra: $out"; fi
 
 # --- 9. Tipo incorrecto → rechazado ---
 jid=$(curl -s -X POST "$BASE/api/v1/echo" -d '{"message":123}' | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
 sleep 1
 out=$(curl -s "$BASE/api/v1/jobs/$jid" | python3 -c 'import sys,json; print(json.load(sys.stdin)["output"])')
-echo "$out" | grep -q 'debe ser str' && pass "tipo incorrecto rechazado" || failm "tipo: $out"
+if grep -q 'debe ser str' <<< "$out"; then pass "tipo incorrecto rechazado"; else failm "tipo: $out"; fi
 
 # --- 10. Operación desconocida (socket directo) → rechazada ---
 resp=$(python3 - "$SOCK" <<'PY'
@@ -94,14 +94,14 @@ while not d.endswith(b"\n"):
 s.close(); print(d.decode())
 PY
 )
-echo "$resp" | grep -q 'desconocida' && pass "operación desconocida rechazada" || failm "op desconocida: $resp"
+if grep -q 'desconocida' <<< "$resp"; then pass "operación desconocida rechazada"; else failm "op desconocida: $resp"; fi
 
 # --- 11. Límite de concurrencia ---
 jid1=$(curl -s -X POST "$BASE/api/v1/apps/plex/install" | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
 jid2=$(curl -s -X POST "$BASE/api/v1/apps/plex/install" | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
 sleep 1
 out2=$(curl -s "$BASE/api/v1/jobs/$jid2" | python3 -c 'import sys,json; print(json.load(sys.stdin)["output"])')
-echo "$out2" | grep -q 'concurrencia' && pass "límite de concurrencia" || failm "concurrencia: $out2"
+if grep -q 'concurrencia' <<< "$out2"; then pass "límite de concurrencia"; else failm "concurrencia: $out2"; fi
 sleep 3
 
 # --- 12. Fallo real (op 'fail') → job failed con exit code ---
@@ -114,7 +114,7 @@ rc=$(curl -s "$BASE/api/v1/jobs/$jid" | python3 -c 'import sys,json; print(json.
 jid=$(curl -s -X POST "$BASE/api/v1/slow" | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
 sleep 4
 out=$(curl -s "$BASE/api/v1/jobs/$jid" | python3 -c 'import sys,json; print(json.load(sys.stdin)["output"])')
-echo "$out" | grep -q 'timeout' && pass "timeout de ejecución aplicado" || failm "timeout no aplicado: $out"
+if grep -q 'timeout' <<< "$out"; then pass "timeout de ejecución aplicado"; else failm "timeout no aplicado: $out"; fi
 
 # --- 14. Cliente que no termina la línea (socket, CONN_TIMEOUT=2) ---
 resp=$(python3 - "$SOCK" <<'PY'
@@ -130,7 +130,7 @@ s.close()
 print("cerrado" if not d else "recibio:" + d.decode()[:40])
 PY
 )
-if echo "$resp" | grep -q 'cerrado'; then pass "cliente que no termina no bloquea (se cierra)"; else failm "cliente colgado: $resp"; fi
+if grep -q 'cerrado' <<< "$resp"; then pass "cliente que no termina no bloquea (se cierra)"; else failm "cliente colgado: $resp"; fi
 
 # --- 15. Reinicio: 'running' y 'pending' obsoletos → failed ---
 python3 - "$CONFIRASPA_JOB_DB" <<'PY'

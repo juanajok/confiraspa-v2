@@ -73,7 +73,7 @@ ensure_amule_user() {
             "Creando usuario de sistema: ${AMULE_USER}"
     fi
     assert_system_state "getent group '${MEDIA_GROUP}'" "El grupo ${MEDIA_GROUP} no existe."
-    if ! id -nG "${AMULE_USER}" | grep -qw "${MEDIA_GROUP}"; then
+    if ! grep -qw "${MEDIA_GROUP}" < <(id -nG "${AMULE_USER}"); then
         execute_cmd "usermod -aG ${MEDIA_GROUP} ${AMULE_USER}" "Añadiendo amule al grupo ${MEDIA_GROUP}"
     fi
 }

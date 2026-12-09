@@ -27,7 +27,7 @@ readonly VNC_PORT_WAYLAND="5900"
 detect_display_server() {
     if [[ -f /etc/xdg/wayfire.ini ]] || [[ -f /etc/xdg/labwc/rc.xml ]]; then
         echo "wayland"
-    elif ps -e | grep -qE 'wayfire|labwc'; then
+    elif grep -qE 'wayfire|labwc' < <(ps -e); then
         echo "wayland"
     else
         echo "x11"
@@ -190,7 +190,7 @@ main() {
     validate_var "SYS_PASSWORD"
 
     # Eliminar RealVNC si existe
-    if dpkg -l | grep -q realvnc-vnc-server; then
+    if grep -q realvnc-vnc-server < <(dpkg -l); then
         log_warning "Eliminando RealVNC..."
         execute_cmd "systemctl stop vncserver-x11-serviced.service || true"
         execute_cmd "apt-get purge -y realvnc-vnc-server"

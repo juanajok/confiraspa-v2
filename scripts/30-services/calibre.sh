@@ -120,13 +120,13 @@ ensure_calibre_user() {
     fi
 
     if id "${CALIBRE_USER}" &>/dev/null && \
-       ! id -nG "${CALIBRE_USER}" 2>/dev/null | tr ' ' '\n' | grep -qx "${MEDIA_GROUP}"; then
+       ! grep -qx "${MEDIA_GROUP}" < <(id -nG "${CALIBRE_USER}" 2>/dev/null | tr ' ' '\n'); then
         execute_cmd "usermod -aG '${MEDIA_GROUP}' '${CALIBRE_USER}'" \
             "Añadiendo ${CALIBRE_USER} al grupo ${MEDIA_GROUP}"
     fi
 
     if id "${GUI_USER}" &>/dev/null && \
-       ! id -nG "${GUI_USER}" 2>/dev/null | tr ' ' '\n' | grep -qx "${MEDIA_GROUP}"; then
+       ! grep -qx "${MEDIA_GROUP}" < <(id -nG "${GUI_USER}" 2>/dev/null | tr ' ' '\n'); then
         execute_cmd "usermod -aG '${MEDIA_GROUP}' '${GUI_USER}'" \
             "Añadiendo ${GUI_USER} al grupo ${MEDIA_GROUP}"
     fi
