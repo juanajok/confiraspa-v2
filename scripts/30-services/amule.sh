@@ -8,9 +8,9 @@ IFS=$'\n\t'
 # ===========================================================================
 # CABECERA UNIVERSAL
 # ===========================================================================
+SCRIPT_NAME="$(basename "$0")"
 # Cabecera universal: SCRIPT_NAME se mantiene aunque este script no lo use.
 # shellcheck disable=SC2034
-SCRIPT_NAME="$(basename "$0")"
 readonly SCRIPT_NAME
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
