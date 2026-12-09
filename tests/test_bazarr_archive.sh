@@ -15,6 +15,8 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 for c in zip unzip python3; do command -v "$c" >/dev/null 2>&1 || { echo "SKIP: '$c' no disponible"; exit 0; }; done
 
+# Stub que invoca la función extraída de bazarr.sh (indirecto: SC2329).
+# shellcheck disable=SC2329
 log_error() { :; }  # stub mínimo (solo nos importa el código de retorno)
 
 fn="$(awk '/^validate_bazarr_archive\(\)/,/^}/' "${REPO_ROOT}/scripts/30-services/bazarr.sh")"

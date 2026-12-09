@@ -65,17 +65,17 @@ validate_bazarr_archive() {
     done < <(unzip -Z1 "$archive" 2>/dev/null)
 
     # Symlinks: 'unzip -Zl' marca el modo con 'l'
-    if unzip -Zl "$archive" 2>/dev/null | grep -qE '^l'; then
+    if grep -qE '^l' < <(unzip -Zl "$archive" 2>/dev/null); then
         log_error "El ZIP contiene entradas symlink."
         return 1
     fi
 
     # Estructura esperada: bazarr.py y requirements.txt en la raíz
-    if ! unzip -Z1 "$archive" 2>/dev/null | grep -qx 'bazarr.py'; then
+    if ! grep -qx 'bazarr.py' < <(unzip -Z1 "$archive" 2>/dev/null); then
         log_error "El ZIP no contiene bazarr.py en la raíz esperada."
         return 1
     fi
-    if ! unzip -Z1 "$archive" 2>/dev/null | grep -qx 'requirements.txt'; then
+    if ! grep -qx 'requirements.txt' < <(unzip -Z1 "$archive" 2>/dev/null); then
         log_error "El ZIP no contiene requirements.txt en la raíz esperada."
         return 1
     fi

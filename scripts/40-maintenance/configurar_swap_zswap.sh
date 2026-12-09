@@ -28,8 +28,10 @@ IFS=$'\n\t'
 # ===========================================================================
 # CABECERA UNIVERSAL
 # ===========================================================================
-readonly SCRIPT_NAME="$(basename "$0")"
-readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_NAME="$(basename "$0")"
+readonly SCRIPT_NAME
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR
 
 if [[ -z "${REPO_ROOT:-}" ]]; then
     REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -316,7 +318,7 @@ comprobar_filesystem() {
 comprobar_nvme() {
     log_info "=== Comprobación de NVMe ==="
 
-    if ! lsblk -d -o NAME,TRAN 2>/dev/null | grep -qi nvme; then
+    if ! grep -qi nvme < <(lsblk -d -o NAME,TRAN 2>/dev/null); then
         log_warning "No se detecta disco NVMe. El script continuará, pero el"
         log_warning "rendimiento del swap será menor si se usa SD o USB."
     else
@@ -427,7 +429,7 @@ comprobar_modulos_kernel() {
 comprobar_swap_actual() {
     log_info "=== Estado actual del swap ==="
 
-    if swapon --show --noheadings | grep -q .; then
+    if grep -q . < <(swapon --show --noheadings); then
         log_info "Swap activo:"
         swapon --show >&2
     else
@@ -493,7 +495,7 @@ ejecutar_rollback() {
     local necesita_initramfs_update=false
 
     # Desactivar swap actual antes de restaurar fstab
-    if swapon --show --noheadings | grep -q "${SWAPFILE_PATH}"; then
+    if grep -q "${SWAPFILE_PATH}" < <(swapon --show --noheadings); then
         rc=0
         execute_cmd "swapoff '${SWAPFILE_PATH}'" "Desactivando swap" || rc=$?
         if [[ $rc -ne 0 ]]; then
@@ -529,7 +531,7 @@ ejecutar_rollback() {
     fi
 
     # Reactivar dphys-swapfile si estaba instalado antes
-    if dpkg -l dphys-swapfile 2>/dev/null | grep -q '^ii'; then
+    if grep -q '^ii' < <(dpkg -l dphys-swapfile 2>/dev/null); then
         execute_cmd "systemctl enable dphys-swapfile" "Reactivando dphys-swapfile"
         rc=0
         execute_cmd "systemctl start dphys-swapfile" "Arrancando dphys-swapfile" || rc=$?
@@ -569,7 +571,7 @@ ejecutar_rollback() {
 desactivar_dphys_swapfile() {
     log_info "=== Paso 1: Desactivar dphys-swapfile ==="
 
-    if dpkg -l dphys-swapfile 2>/dev/null | grep -q '^ii'; then
+    if grep -q '^ii' < <(dpkg -l dphys-swapfile 2>/dev/null); then
         local rc=0
 
         # Justificación de los || rc=$?: dphys-swapfile swapoff/stop fallan si

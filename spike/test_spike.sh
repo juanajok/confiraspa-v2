@@ -5,8 +5,10 @@ set -euo pipefail
 SPIKE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SPIKE_DIR"
 
-export CONFIRASPA_EXECUTOR_SOCKET="$(mktemp -u /tmp/confiraspa-executor.XXXXXX.sock)"
-export CONFIRASPA_JOB_DB="$(mktemp -u /tmp/confiraspa-jobs.XXXXXX.db)"
+CONFIRASPA_EXECUTOR_SOCKET="$(mktemp -u /tmp/confiraspa-executor.XXXXXX.sock)"
+export CONFIRASPA_EXECUTOR_SOCKET
+CONFIRASPA_JOB_DB="$(mktemp -u /tmp/confiraspa-jobs.XXXXXX.db)"
+export CONFIRASPA_JOB_DB
 export CONFIRASPA_API_PORT="18080"
 export CONFIRASPA_EXEC_TIMEOUT="3"      # para poder probar el timeout rápido
 export CONFIRASPA_CONN_TIMEOUT="2"      # para probar cliente que no termina
@@ -19,6 +21,8 @@ fail=0
 pass() { echo "OK   $1"; }
 failm() { echo "FAIL $1"; fail=1; }
 
+# Se invoca desde el trap EXIT (indirecto: SC2329).
+# shellcheck disable=SC2329
 cleanup() {
     kill "$API_PID" "$EXEC_PID" 2>/dev/null || true
     rm -f "$SOCK" "$CONFIRASPA_JOB_DB"
@@ -30,23 +34,23 @@ python3 api.py & API_PID=$!
 sleep 1.5
 
 # --- 1. Permisos del socket (0660) ---
-[ "$(stat -c '%a' "$SOCK")" = "660" ] && pass "socket con permisos 0660" || failm "permisos = $(stat -c '%a' "$SOCK")"
+if [ "$(stat -c '%a' "$SOCK")" = "660" ]; then pass "socket con permisos 0660"; else failm "permisos = $(stat -c '%a' "$SOCK")"; fi
 
 # --- 2. app_id desconocido → 404 ---
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/v1/apps/foo/install")
-[ "$code" = "404" ] && pass "app_id desconocido → 404" || failm "app desconocido devolvió $code"
+if [ "$code" = "404" ]; then pass "app_id desconocido → 404"; else failm "app desconocido devolvió $code"; fi
 
 # --- 3. Instalación (catálogo) → success ---
 jid=$(curl -s -X POST "$BASE/api/v1/apps/plex/install" | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
 sleep 3
 st=$(curl -s "$BASE/api/v1/jobs/$jid" | python3 -c 'import sys,json; print(json.load(sys.stdin)["status"])')
-[ "$st" = "success" ] && pass "app.install(plex) → success" || failm "install quedó '$st'"
+if [ "$st" = "success" ]; then pass "app.install(plex) → success"; else failm "install quedó '$st'"; fi
 
 # --- 4. Redacción de secretos ---
 jid=$(curl -s -X POST "$BASE/api/v1/echo" -d '{"message":"hola password=supersecreto https://u:pass@host/x"}' | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
 sleep 1
 out=$(curl -s "$BASE/api/v1/jobs/$jid" | python3 -c 'import sys,json; print(json.load(sys.stdin)["output"])')
-if echo "$out" | grep -q 'REDACTED' && ! echo "$out" | grep -q 'supersecreto' && ! echo "$out" | grep -q 'pass@host'; then
+if grep -q 'REDACTED' <<< "$out" && ! grep -q 'supersecreto' <<< "$out" && ! grep -q 'pass@host' <<< "$out"; then
     pass "salida con secretos redactados (password + URL)"
 else
     failm "redacción falló: $out"
@@ -56,30 +60,30 @@ fi
 jid=$(curl -s -X POST "$BASE/api/v1/echo" -d '{"message":"supersecreto-no-persistir"}' | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
 sleep 1
 params=$(curl -s "$BASE/api/v1/jobs/$jid" | python3 -c 'import sys,json; print(json.dumps(json.load(sys.stdin)["params"]))')
-if ! echo "$params" | grep -q 'supersecreto-no-persistir'; then pass "params sensibles no persistidos"; else failm "params filtrados: $params"; fi
+if ! grep -q 'supersecreto-no-persistir' <<< "$params"; then pass "params sensibles no persistidos"; else failm "params filtrados: $params"; fi
 
 # --- 6. Body HTTP demasiado grande → 413 ---
 BIG=$(python3 -c 'print("x"*70000)')
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/v1/echo" -d "{\"message\":\"$BIG\"}")
-[ "$code" = "413" ] && pass "body HTTP enorme → 413" || failm "body enorme devolvió $code"
+if [ "$code" = "413" ]; then pass "body HTTP enorme → 413"; else failm "body enorme devolvió $code"; fi
 
 # --- 7. Truncado de salida masiva (op 'spew' genera 200 KB) ---
 jid=$(curl -s -X POST "$BASE/api/v1/spew" | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
 sleep 1
 out=$(curl -s "$BASE/api/v1/jobs/$jid" | python3 -c 'import sys,json; print(json.load(sys.stdin)["output"])')
-if echo "$out" | grep -q 'truncado'; then pass "salida masiva truncada (acotada desde el origen)"; else failm "no truncó"; fi
+if grep -q 'truncado' <<< "$out"; then pass "salida masiva truncada (acotada desde el origen)"; else failm "no truncó"; fi
 
 # --- 8. Parámetros extra → rechazado ---
 jid=$(curl -s -X POST "$BASE/api/v1/echo" -d '{"message":"hi","extra":"x"}' | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
 sleep 1
 out=$(curl -s "$BASE/api/v1/jobs/$jid" | python3 -c 'import sys,json; print(json.load(sys.stdin)["output"])')
-echo "$out" | grep -q 'no permitidos' && pass "parámetros extra rechazados" || failm "extra: $out"
+if grep -q 'no permitidos' <<< "$out"; then pass "parámetros extra rechazados"; else failm "extra: $out"; fi
 
 # --- 9. Tipo incorrecto → rechazado ---
 jid=$(curl -s -X POST "$BASE/api/v1/echo" -d '{"message":123}' | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
 sleep 1
 out=$(curl -s "$BASE/api/v1/jobs/$jid" | python3 -c 'import sys,json; print(json.load(sys.stdin)["output"])')
-echo "$out" | grep -q 'debe ser str' && pass "tipo incorrecto rechazado" || failm "tipo: $out"
+if grep -q 'debe ser str' <<< "$out"; then pass "tipo incorrecto rechazado"; else failm "tipo: $out"; fi
 
 # --- 10. Operación desconocida (socket directo) → rechazada ---
 resp=$(python3 - "$SOCK" <<'PY'
@@ -94,27 +98,29 @@ while not d.endswith(b"\n"):
 s.close(); print(d.decode())
 PY
 )
-echo "$resp" | grep -q 'desconocida' && pass "operación desconocida rechazada" || failm "op desconocida: $resp"
+if grep -q 'desconocida' <<< "$resp"; then pass "operación desconocida rechazada"; else failm "op desconocida: $resp"; fi
 
 # --- 11. Límite de concurrencia ---
+# jid1 solo ocupa el hueco de concurrencia; no se consulta después.
+# shellcheck disable=SC2034
 jid1=$(curl -s -X POST "$BASE/api/v1/apps/plex/install" | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
 jid2=$(curl -s -X POST "$BASE/api/v1/apps/plex/install" | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
 sleep 1
 out2=$(curl -s "$BASE/api/v1/jobs/$jid2" | python3 -c 'import sys,json; print(json.load(sys.stdin)["output"])')
-echo "$out2" | grep -q 'concurrencia' && pass "límite de concurrencia" || failm "concurrencia: $out2"
+if grep -q 'concurrencia' <<< "$out2"; then pass "límite de concurrencia"; else failm "concurrencia: $out2"; fi
 sleep 3
 
 # --- 12. Fallo real (op 'fail') → job failed con exit code ---
 jid=$(curl -s -X POST "$BASE/api/v1/fail" | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
 sleep 1
 rc=$(curl -s "$BASE/api/v1/jobs/$jid" | python3 -c 'import sys,json; print(json.load(sys.stdin)["exit_code"])')
-[ "$rc" != "0" ] && pass "op fail → job failed (exit=$rc)" || failm "fail no falló: exit=$rc"
+if [ "$rc" != "0" ]; then pass "op fail → job failed (exit=$rc)"; else failm "fail no falló: exit=$rc"; fi
 
 # --- 13. Timeout de ejecución (op 'slow', EXEC_TIMEOUT=3) ---
 jid=$(curl -s -X POST "$BASE/api/v1/slow" | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
 sleep 4
 out=$(curl -s "$BASE/api/v1/jobs/$jid" | python3 -c 'import sys,json; print(json.load(sys.stdin)["output"])')
-echo "$out" | grep -q 'timeout' && pass "timeout de ejecución aplicado" || failm "timeout no aplicado: $out"
+if grep -q 'timeout' <<< "$out"; then pass "timeout de ejecución aplicado"; else failm "timeout no aplicado: $out"; fi
 
 # --- 14. Cliente que no termina la línea (socket, CONN_TIMEOUT=2) ---
 resp=$(python3 - "$SOCK" <<'PY'
@@ -130,7 +136,7 @@ s.close()
 print("cerrado" if not d else "recibio:" + d.decode()[:40])
 PY
 )
-if echo "$resp" | grep -q 'cerrado'; then pass "cliente que no termina no bloquea (se cierra)"; else failm "cliente colgado: $resp"; fi
+if grep -q 'cerrado' <<< "$resp"; then pass "cliente que no termina no bloquea (se cierra)"; else failm "cliente colgado: $resp"; fi
 
 # --- 15. Reinicio: 'running' y 'pending' obsoletos → failed ---
 python3 - "$CONFIRASPA_JOB_DB" <<'PY'
@@ -154,8 +160,8 @@ import sqlite3, sys
 c = sqlite3.connect(sys.argv[1]); print(c.execute("SELECT status FROM jobs WHERE id='j_pend'").fetchone()[0]); c.close()
 PY
 )
-[ "$st_run" = "failed" ] && pass "job 'running' obsoleto → failed" || failm "running quedó '$st_run'"
-[ "$st_pend" = "failed" ] && pass "job 'pending' huérfano → failed" || failm "pending quedó '$st_pend'"
+if [ "$st_run" = "failed" ]; then pass "job 'running' obsoleto → failed"; else failm "running quedó '$st_run'"; fi
+if [ "$st_pend" = "failed" ]; then pass "job 'pending' huérfano → failed"; else failm "pending quedó '$st_pend'"; fi
 
 echo ""
 if [ "$fail" -eq 0 ]; then echo "PASS: todos los asserts."; else echo "FAIL: hay asserts en rojo."; fi

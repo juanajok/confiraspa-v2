@@ -171,7 +171,10 @@ EOF
         # AHORA verificamos que el puerto TCP responde realmente
         # Usamos la función de utils.sh
         if wait_for_service "localhost" "$port" "$app_camel"; then
-            local ip=$(hostname -I | awk '{print $1}')
+            local ip
+            # Solo sirve para mostrar la URL: si hostname -I falla tras una instalación
+            # correcta no debe abortar el script (set -e); se muestra un marcador.
+            ip=$(hostname -I | awk '{print $1}') || ip="<desconocida>"
             log_success "$app_camel instalado y respondiendo."
             log_info "---------------------------------------------------"
             log_info "URL:        http://$ip:$port"

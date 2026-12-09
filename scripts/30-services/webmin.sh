@@ -15,8 +15,10 @@ IFS=$'\n\t'
 # ===========================================================================
 # CABECERA UNIVERSAL
 # ===========================================================================
-readonly SCRIPT_NAME="$(basename "$0")"
-readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_NAME="$(basename "$0")"
+readonly SCRIPT_NAME
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR
 
 if [[ -z "${REPO_ROOT:-}" ]]; then
     REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -153,7 +155,7 @@ install_webmin_repo() {
 # --- Instalar paquete Webmin (idempotente) ---
 install_webmin_package() {
     # dpkg-query es más fiable que dpkg -l | grep para detectar instalación
-    if dpkg-query -W -f='${Status}' webmin 2>/dev/null | grep -q "install ok installed"; then
+    if grep -q "install ok installed" < <(dpkg-query -W -f='${Status}' webmin 2>/dev/null); then
         log_info "Webmin ya está instalado."
         return 0
     fi

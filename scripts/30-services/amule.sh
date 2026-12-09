@@ -8,8 +8,12 @@ IFS=$'\n\t'
 # ===========================================================================
 # CABECERA UNIVERSAL
 # ===========================================================================
-readonly SCRIPT_NAME="$(basename "$0")"
-readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_NAME="$(basename "$0")"
+# Cabecera universal: SCRIPT_NAME se mantiene aunque este script no lo use.
+# shellcheck disable=SC2034
+readonly SCRIPT_NAME
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR
 
 if [[ -z "${REPO_ROOT:-}" ]]; then
     REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -73,7 +77,7 @@ ensure_amule_user() {
             "Creando usuario de sistema: ${AMULE_USER}"
     fi
     assert_system_state "getent group '${MEDIA_GROUP}'" "El grupo ${MEDIA_GROUP} no existe."
-    if ! id -nG "${AMULE_USER}" | grep -qw "${MEDIA_GROUP}"; then
+    if ! grep -qw "${MEDIA_GROUP}" < <(id -nG "${AMULE_USER}"); then
         execute_cmd "usermod -aG ${MEDIA_GROUP} ${AMULE_USER}" "Añadiendo amule al grupo ${MEDIA_GROUP}"
     fi
 }
@@ -108,6 +112,8 @@ EOF
     export AMULE_WEB_PASS_MD5="${amule_web_pass_md5}"
 
     local candidate_conf="${work_dir}/amule.conf"
+    # Lista SHELL-FORMAT de envsubst: las comillas simples son intencionadas.
+    # shellcheck disable=SC2016
     envsubst '${AMULE_HOME} ${DIR_TORRENTS} ${DIR_TORRENTS_TEMP} ${HOSTNAME} ${AMULE_PASS_MD5} ${AMULE_WEB_PASS_MD5}' \
         < "${TEMPLATE_FILE}" > "${candidate_conf}"
 

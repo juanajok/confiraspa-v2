@@ -20,7 +20,8 @@ IFS=$'\n\t'
 # CABECERA UNIVERSAL
 # ===========================================================================
 readonly SCRIPT_NAME="${0##*/}"
-readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR
 
 if [[ -z "${REPO_ROOT:-}" ]]; then
     REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -308,7 +309,7 @@ post_checks() {
 
     # Smoke test 1: puerto 8200/TCP escuchando
     log_info "Smoke test: verificando puerto ${DLNA_PORT}/TCP..."
-    if ss -lntup 2>/dev/null | grep -q ":${DLNA_PORT}"; then
+    if grep -q ":${DLNA_PORT}" < <(ss -lntup 2>/dev/null); then
         log_success "Puerto ${DLNA_PORT}/TCP activo."
     else
         log_warning "Puerto ${DLNA_PORT}/TCP no aparece en ss. El servicio puede estar aún arrancando."

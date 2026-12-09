@@ -22,8 +22,10 @@ IFS=$'\n\t'
 # ===========================================================================
 # CABECERA UNIVERSAL
 # ===========================================================================
-readonly SCRIPT_NAME="$(basename "$0")"
-readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_NAME="$(basename "$0")"
+readonly SCRIPT_NAME
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR
 
 if [[ -z "${REPO_ROOT:-}" ]]; then
     REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -264,7 +266,8 @@ install_kavita_release() {
     if [[ -d "${release_dir}/config" && ! -L "${release_dir}/config" ]]; then
         # Copiar ficheros de init al data dir solo si no existen aún (idempotente)
         find "${release_dir}/config" -maxdepth 1 -type f | while IFS= read -r init_file; do
-            local dest="${KAVITA_DATA_DIR}/$(basename "${init_file}")"
+            local dest
+            dest="${KAVITA_DATA_DIR}/$(basename "${init_file}")"
             if [[ ! -f "${dest}" ]]; then
                 cp "${init_file}" "${dest}"
                 log_info "Init file sembrado en data dir: $(basename "${init_file}")"
@@ -328,7 +331,7 @@ setup_user_and_permissions() {
     fi
 
     # Acceso a las bibliotecas de medios (sin chmod 777)
-    if ! id -nG "${SERVICE_NAME}" 2>/dev/null | grep -qw "${media_group}"; then
+    if ! grep -qw "${media_group}" < <(id -nG "${SERVICE_NAME}" 2>/dev/null); then
         execute_cmd "usermod -aG '${media_group}' '${SERVICE_NAME}'" \
             "Añadiendo ${SERVICE_NAME} al grupo ${media_group}"
     else

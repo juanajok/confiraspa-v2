@@ -12,8 +12,10 @@
 set -euo pipefail
 IFS=$'\n\t'
 
-readonly SCRIPT_NAME="$(basename "$0")"
-readonly REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_NAME="$(basename "$0")"
+readonly SCRIPT_NAME
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly REPO_ROOT
 readonly LOCK_FILE="/run/lock/confiraspa_install.lock"
 
 # Variables globales de estado (modificadas por run_stage y setup_environment)

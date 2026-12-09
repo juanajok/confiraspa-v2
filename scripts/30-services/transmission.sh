@@ -84,7 +84,7 @@ fi
 log_info "Integrando usuario '$TM_USER' en grupo '$MEDIA_GROUP'..."
 
 # Idempotencia: Solo añadir si no pertenece ya
-if ! id -nG "$TM_USER" | grep -qw "$MEDIA_GROUP"; then
+if ! grep -qw "$MEDIA_GROUP" < <(id -nG "$TM_USER"); then
     execute_cmd "usermod -aG $MEDIA_GROUP $TM_USER" "Añadiendo usuario al grupo"
 fi
 
@@ -121,6 +121,8 @@ log_info "Generando settings.json desde plantilla..."
 TMP_CONF="$(mktemp)"
 trap 'rm -f "${TMP_CONF:-}"' EXIT
 
+# Lista SHELL-FORMAT de envsubst: las comillas simples son intencionadas.
+# shellcheck disable=SC2016
 envsubst '${DIR_TORRENTS} ${DIR_INCOMPLETE} ${TRANSMISSION_USER} ${TRANSMISSION_PASS} ${TRANSMISSION_PEER_PORT} ${TRANSMISSION_WEB_PORT}' \
     < "$TEMPLATE_FILE" > "$TMP_CONF"
 

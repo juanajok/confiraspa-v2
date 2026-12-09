@@ -18,8 +18,10 @@ IFS=$'\n\t'
 # ===========================================================================
 # CABECERA UNIVERSAL
 # ===========================================================================
-readonly SCRIPT_NAME="$(basename "$0")"
-readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_NAME="$(basename "$0")"
+readonly SCRIPT_NAME
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR
 
 if [[ -z "${REPO_ROOT:-}" ]]; then
     REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -239,7 +241,7 @@ generate_dynamic_rules() {
         if val_output=$(logrotate -d "${candidate}" 2>&1); then
             log_success "Sintaxis validada correctamente."
         else
-            if echo "${val_output}" | grep -q "error: stat of"; then
+            if grep -q "error: stat of" <<< "${val_output}"; then
                 log_warning "Algunos ficheros de log aún no existen (normal en instalación fresca)."
             else
                 log_error "Error de sintaxis en la configuración generada:"

@@ -5,14 +5,20 @@
 set -euo pipefail
 IFS=$'\n\t'
 
-readonly SCRIPT_NAME="$(basename "$0")"
-readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-readonly REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+SCRIPT_NAME="$(basename "$0")"
+readonly SCRIPT_NAME
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+readonly REPO_ROOT
 
 readonly PLEX_SERVICE="plexmediaserver"
 readonly PLEX_USER="plex"
 readonly PLEX_REPO_FILE="/etc/apt/sources.list.d/plexmediaserver.list"
+# Reservadas para volver a signed-by cuando Plex abandone SHA-1 (NOTA TÉCNICA abajo).
+# shellcheck disable=SC2034
 readonly PLEX_KEYRING="/usr/share/keyrings/plexmediaserver.gpg"
+# shellcheck disable=SC2034
 readonly PLEX_KEY_URL="https://downloads.plex.tv/plex-keys/PlexSign.key"
 readonly PLEX_WEB_PORT="32400"
 readonly PLEX_DATA_DIR="/var/lib/plexmediaserver"
@@ -155,7 +161,7 @@ integrate_plex_with_nas() {
 
     # Grupo media — acceso a /media/WDElements sin chmod 777
     if [[ "${DRY_RUN}" != "true" ]]; then
-        if ! id -nG "${PLEX_USER}" | grep -qw "${media_group}"; then
+        if ! grep -qw "${media_group}" < <(id -nG "${PLEX_USER}"); then
             execute_cmd "usermod -aG '${media_group}' '${PLEX_USER}'" \
                 "Añadiendo plex al grupo ${media_group}"
         else
@@ -170,7 +176,7 @@ integrate_plex_with_nas() {
     local grp
     for grp in video render; do
         if getent group "${grp}" >/dev/null 2>&1; then
-            if [[ "${DRY_RUN}" != "true" ]] && id -nG "${PLEX_USER}" | grep -qw "${grp}" 2>/dev/null; then
+            if [[ "${DRY_RUN}" != "true" ]] && grep -qw "${grp}" < <(id -nG "${PLEX_USER}" 2>/dev/null); then
                 log_info "Usuario '${PLEX_USER}' ya pertenece al grupo '${grp}'."
                 continue
             fi

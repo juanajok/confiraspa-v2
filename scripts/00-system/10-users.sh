@@ -66,7 +66,7 @@ for group in "${GROUPS_TO_ADD[@]}"; do
     # Verificar si el grupo existe en el sistema antes de añadir
     if getent group "$group" > /dev/null; then
         # Verificar si el usuario ya está en el grupo
-        if ! id -nG "$TARGET_USER" | grep -qw "$group"; then
+        if ! grep -qw "$group" < <(id -nG "$TARGET_USER"); then
             execute_cmd "usermod -aG $group $TARGET_USER" "Añadiendo a grupo: $group"
         fi
     else

@@ -23,11 +23,6 @@ jobs:
           scandir: '.'
           ignore_paths: 'configs/static/templates'
           ignore_names: '.*\.json .*\.txt .*\.md'
-          # TEMPORAL: hasta 9ebe230 la acción no llegaba a ejecutarse (tag
-          # inexistente) y el código acumula ~105 warnings y ~126 notas sin
-          # revisar. El gate bloquea solo errores hasta que se limpien; después
-          # se elimina esta línea para recuperar el umbral por defecto.
-          severity: error
 
   gitleaks:
     name: Gitleaks (detección de secretos)

@@ -16,8 +16,10 @@ IFS=$'\n\t'
 # ===========================================================================
 # CABECERA UNIVERSAL
 # ===========================================================================
-readonly SCRIPT_NAME="$(basename "$0")"
-readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_NAME="$(basename "$0")"
+readonly SCRIPT_NAME
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR
 
 if [[ -z "${REPO_ROOT:-}" ]]; then
     REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -120,13 +122,13 @@ ensure_calibre_user() {
     fi
 
     if id "${CALIBRE_USER}" &>/dev/null && \
-       ! id -nG "${CALIBRE_USER}" 2>/dev/null | tr ' ' '\n' | grep -qx "${MEDIA_GROUP}"; then
+       ! grep -qx "${MEDIA_GROUP}" < <(id -nG "${CALIBRE_USER}" 2>/dev/null | tr ' ' '\n'); then
         execute_cmd "usermod -aG '${MEDIA_GROUP}' '${CALIBRE_USER}'" \
             "Añadiendo ${CALIBRE_USER} al grupo ${MEDIA_GROUP}"
     fi
 
     if id "${GUI_USER}" &>/dev/null && \
-       ! id -nG "${GUI_USER}" 2>/dev/null | tr ' ' '\n' | grep -qx "${MEDIA_GROUP}"; then
+       ! grep -qx "${MEDIA_GROUP}" < <(id -nG "${GUI_USER}" 2>/dev/null | tr ' ' '\n'); then
         execute_cmd "usermod -aG '${MEDIA_GROUP}' '${GUI_USER}'" \
             "Añadiendo ${GUI_USER} al grupo ${MEDIA_GROUP}"
     fi
@@ -203,6 +205,8 @@ initialize_library() {
         if [[ -x "${CALIBREDB_BINARY}" ]]; then
             # calibredb puede fallar legítimamente en primera instalación si faltan dependencias Qt. 
             # Ejecutamos con sudo -u para que metadata.db nazca con permisos correctos.
+            # El redirect al log lo abre root (este script), no GUI_USER: es lo buscado.
+            # shellcheck disable=SC2024
             if sudo -u "${GUI_USER}" "${CALIBREDB_BINARY}" add --with-library "${LIBRARY_PATH}" --empty >> "${LOG_FILE:-/dev/null}" 2>&1; then
                 log_success "Biblioteca inicializada."
             else

@@ -26,7 +26,7 @@ ln -s /etc/passwd "$TMP/config.xml"
 (cd "$TMP" && zip -qy evil.zip config.xml) >/dev/null 2>&1
 
 # Pre-scan (defensa en profundidad): unzip -Zl marca el symlink con modo 'l'
-if unzip -Zl "$TMP/evil.zip" 2>/dev/null | grep -qE '^l'; then
+if grep -qE '^l' < <(unzip -Zl "$TMP/evil.zip" 2>/dev/null); then
     echo "OK   pre-scan detecta symlink (unzip -Zl, modo 'l')"
 else
     echo "FAIL pre-scan no detecta symlink"

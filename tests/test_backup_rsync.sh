@@ -26,9 +26,14 @@ export LOG_FILE=/dev/null
 source "${TMP}/funcs.sh"
 
 # Stubs que controlan el entorno (se resuelven en tiempo de llamada)
+# (los invocan las funciones cargadas de backup_rsync.sh, de ahí los SC2329)
+# shellcheck disable=SC2329
 findmnt()          { echo "${FAKE_MOUNT:-/media/Backup}"; }
+# shellcheck disable=SC2329
 check_disk_space() { return 0; }
+# shellcheck disable=SC2329
 is_source_safe()   { return 0; }
+# shellcheck disable=SC2329
 execute_cmd() {
     local cmd="${1-}"
     case "$cmd" in

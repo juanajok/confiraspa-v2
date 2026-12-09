@@ -22,7 +22,7 @@ log_section "Configuración de Acceso Remoto (XRDP)"
 
 # 1. Validación de Entorno (Fail Fast)
 # XRDP necesita un entorno gráfico (X11). Si es una instalación Lite/Headless, avisamos.
-if ! dpkg -l | grep -q "xserver-xorg-core"; then
+if ! grep -q "xserver-xorg-core" < <(dpkg -l); then
     log_warning "No se detectó entorno gráfico (X Server). XRDP podría no funcionar en versiones Lite."
     log_warning "Si deseas continuar, asegúrate de instalar un escritorio (ej: raspberry-pi-ui-mods)."
     # No salimos con exit 1 para no romper la cadena si el usuario sabe lo que hace,
@@ -42,7 +42,7 @@ execute_cmd "apt-get install -y xrdp" "Instalación de binarios"
 # 4. CORRECCIÓN CRÍTICA PARA RASPBERRY PI / DEBIAN
 # El usuario xrdp necesita acceso a los certificados ssl-cert, o fallará al conectar.
 log_info "Aplicando corrección de permisos SSL (xrdp -> ssl-cert)..."
-if ! id -nG xrdp | grep -qw "ssl-cert"; then
+if ! grep -qw "ssl-cert" < <(id -nG xrdp); then
     execute_cmd "adduser xrdp ssl-cert" "Añadiendo usuario xrdp al grupo ssl-cert"
 fi
 
