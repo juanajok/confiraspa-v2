@@ -264,21 +264,23 @@ install_kavita_release() {
     # y reemplazamos config/ por un symlink → /var/lib/kavita/ para persistencia FHS.
     execute_cmd "mkdir -p '${KAVITA_DATA_DIR}'" "Creando directorio de datos"
     if [[ -d "${release_dir}/config" && ! -L "${release_dir}/config" ]]; then
-        # Copiar ficheros de init al data dir solo si no existen aún (idempotente)
-        find "${release_dir}/config" -maxdepth 1 -type f | while IFS= read -r init_file; do
-            local dest
+        # Copiar ficheros de init al data dir solo si no existen aún (idempotente).
+        # Sustitución de proceso (no tubería): el bucle corre en el shell actual,
+        # así set -e y el trap ERR ven un fallo de cp. -print0 tolera nombres raros.
+        local init_file dest
+        while IFS= read -r -d '' init_file; do
             dest="${KAVITA_DATA_DIR}/$(basename "${init_file}")"
             if [[ ! -f "${dest}" ]]; then
-                cp "${init_file}" "${dest}"
-                log_info "Init file sembrado en data dir: $(basename "${init_file}")"
+                execute_cmd "cp -- $(printf '%q' "${init_file}") $(printf '%q' "${dest}")" \
+                    "Sembrando init file en data dir: $(basename "${init_file}")"
             fi
-        done
+        done < <(find "${release_dir}/config" -maxdepth 1 -type f -print0)
         execute_cmd "rm -rf '${release_dir}/config'" "Eliminando config/ del release (reemplazada por symlink)"
     fi
 
     # Symlink de datos: Kavita busca config/ relativo a WorkingDirectory
     # SECURITY: ruta absoluta → estable tras cambios de release
-    ln -sfn "${KAVITA_DATA_DIR}" "${release_dir}/config"
+    execute_cmd "ln -sfn '${KAVITA_DATA_DIR}' '${release_dir}/config'" "Enlazando config/ → ${KAVITA_DATA_DIR}"
 
     activate_release "${release_dir}"
     log_success "Kavita ${KAVITA_LATEST_VERSION} instalado."

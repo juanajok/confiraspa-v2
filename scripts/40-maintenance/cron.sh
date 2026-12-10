@@ -190,9 +190,12 @@ install_crontab_if_changed() {
 
     if [[ "${DRY_RUN}" == "true" ]]; then
         log_info "[DRY-RUN] Se instalarían las siguientes tareas:"
-        grep -v "^#" "${candidate}" | grep -v "^$" | while IFS= read -r line; do
+        # Sustitución de proceso, no tubería (CLAUDE.md): con pipefail, un grep
+        # sin coincidencias abortaría el script solo por mostrar el resultado.
+        local line
+        while IFS= read -r line; do
             log_info "  ${line}"
-        done
+        done < <(grep -vE '^(#|$)' "${candidate}")
         return 0
     fi
 
@@ -247,9 +250,11 @@ main() {
     # --- 3. Mostrar resultado ---
     if [[ "${DRY_RUN}" != "true" ]]; then
         log_info "Tareas programadas activas:"
-        crontab -l 2>/dev/null | grep -v "^#" | grep -v "^$" | while IFS= read -r line; do
+        # Igual que arriba: solo informativo, no debe abortar tras instalar.
+        local line
+        while IFS= read -r line; do
             log_info "  ${line}"
-        done
+        done < <(crontab -l 2>/dev/null | grep -vE '^(#|$)')
     fi
 }
 
