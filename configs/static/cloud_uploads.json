@@ -1,0 +1,12 @@
+{
+  "jobs": [
+    {
+      "name": "ZascArr BD",
+      "origen": "/media/Backup/zascarr/postgres",
+      "destino": "NubeCifrada:zascarr/postgres",
+      "retencion_dias": 90,
+      "max_borrados": 10,
+      "frescura_horas": 48
+    }
+  ]
+}
