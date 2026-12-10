@@ -106,6 +106,8 @@ Los cambios de sistema pasan por `execute_cmd`, con `validate_var` antes de usar
 - `install.sh --manifest`: no carga `.env`, aplica la base y termina sin ejecutar etapas. En un equipo con marcador, el pipeline completo sin `--only` aborta.
 - `tests/test_forge_manifest.sh`: cubre el compilador y el flujo completo sobre un árbol temporal, con `hostnamectl`/`timedatectl` falsos.
 
+Todas las precondiciones se comprueban antes de publicar, y también en `--dry-run`: un rechazo no deja `.env` ni estado. Un `.env` sin marcador solo cuenta como instalación previa si difiere de `.env.example` (la copia que deja `bootstrap.sh`) y del que Forge iba a publicar.
+
 **Desviación consciente:** en F0, las proyecciones JSON (`mounts.json`, `backup_rsync.json`, `cloud_backups.json`, `retention.json`) se publican en el estado de Forge (`/var/lib/confiraspa/forge/projections/`) y **no** sustituyen `configs/static/`, que son ficheros versionados en el repositorio. Pasarán a `configs/static/` cuando cada etapa entre en el modo manifiesto con una forma explícita de indicar a los scripts su directorio de configuración. Ninguna etapa los consume en F0.
 
 ### Aceptación de F0

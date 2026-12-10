@@ -154,6 +154,7 @@ expect_invalid "vacío" ''
 ROOT="$TMP/root"
 mkdir -p "$ROOT" "$TMP/bin" "$TMP/cloud"
 ln -s "$REPO_ROOT_REAL/forge" "$ROOT/forge"
+cp "$REPO_ROOT_REAL/.env.example" "$ROOT/.env.example"
 
 # hostnamectl/timedatectl falsos: execute_cmd usa `bash -c`, así que se
 # inyectan por PATH (no como funciones) y guardan el estado en ficheros.
@@ -175,7 +176,7 @@ chmod +x "$TMP/bin/hostnamectl" "$TMP/bin/timedatectl"
 
 export FAKE_DIR="$TMP/fake" PATH="$TMP/bin:$PATH" LOG_FILE=/dev/null
 reset_host() {
-    rm -rf "$FAKE_DIR" "$TMP/state" "$ROOT/.env"* "$TMP/hosts"* && mkdir -p "$FAKE_DIR"
+    rm -rf "$FAKE_DIR" "$TMP/state" "$ROOT/.env" "$ROOT/.env.bak."* "$TMP/hosts"* && mkdir -p "$FAKE_DIR"
     echo raspberrypi > "$FAKE_DIR/hostname"
     echo Etc/UTC > "$FAKE_DIR/timezone"
     printf '127.0.0.1\tlocalhost\n127.0.1.1\traspberrypi\n' > "$TMP/hosts"
@@ -227,6 +228,26 @@ echo 'HOSTNAME="legacy"' > "$ROOT/.env"
 run_forge "$VALID"
 check "configuración legacy sin marcador: rc 3 y .env intacto" '[[ $frc -eq 3 ]] && grep -qx "HOSTNAME=\"legacy\"" "$ROOT/.env"'
 
+# bootstrap.sh deja un .env copiado de la plantilla: no es una instalación previa.
+reset_host
+cp "$ROOT/.env.example" "$ROOT/.env"
+run_forge "$VALID" true
+check "dry-run tras bootstrap: rc 0" '[[ $frc -eq 0 ]]'
+run_forge "$VALID"
+check "tras bootstrap (.env = plantilla): aplica" '[[ $frc -eq 0 && "$(state status)" == confirmado ]]'
+
+reset_host
+echo 'HOSTNAME="legacy"' > "$ROOT/.env"
+run_forge "$VALID" true
+check "dry-run con configuración legacy: rc 3 y sin efectos" '[[ $frc -eq 3 && ! -e "$TMP/state" ]]'
+
+# Corte tras publicar .env y antes del marcador: reejecutar converge.
+reset_host
+run_forge "$VALID"
+rm -rf "$TMP/state"
+run_forge "$VALID"
+check "corte sin marcador con .env ya publicado: converge" '[[ $frc -eq 0 && "$(state status)" == confirmado ]]'
+
 reset_host
 FAKE_FAIL_TZ=1 run_forge "$VALID"
 check "corte en ajustes base: rc 4 y requiere_intervencion" '[[ $frc -eq 4 && "$(state status)" == requiere_intervencion && "$(state phase)" == ajustes_base ]]'
@@ -236,6 +257,12 @@ check "reejecutar tras el corte converge" '[[ $frc -eq 0 && "$(state status)" ==
 reset_host
 FAKE_CLOUD_INIT=1 run_forge "$VALID"
 check "cloud-init con otro hostname: rc 3 y no lo cambia" '[[ $frc -eq 3 ]] && grep -qx raspberrypi "$FAKE_DIR/hostname"'
+check "cloud-init con otro hostname: no publica .env ni estado" '[[ ! -e "$ROOT/.env" && ! -e "$TMP/state" ]]'
+FAKE_CLOUD_INIT=1 run_forge "$VALID" true
+check "dry-run con cloud-init y otro hostname: rc 3" '[[ $frc -eq 3 ]]'
+FAKE_CLOUD_INIT=1 run_forge "$(printf '%s' "$VALID" | sed 's/confiraspa-salon/raspberrypi/')"
+check "corregir el hostname del manifiesto tras el rechazo: aplica" '[[ $frc -eq 0 && "$(state status)" == confirmado ]]'
+reset_host
 echo confiraspa-salon > "$FAKE_DIR/hostname"
 FAKE_CLOUD_INIT=1 run_forge "$VALID"
 check "cloud-init coherente: rc 0 sin tocar /etc/hosts" '[[ $frc -eq 0 ]] && ! compgen -G "$TMP/hosts.bak.*" >/dev/null'

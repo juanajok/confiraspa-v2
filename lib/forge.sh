@@ -132,10 +132,33 @@ forge_log_plan() {
     fi
 }
 
-# Decide si se puede aplicar. Devuelve 0 = aplicar, 10 = ya confirmado y
+# Si cloud-init gestiona el hostname, el manifiesto tiene que coincidir con él.
+forge_check_hostname_owner() {
+    local hostname="$1"
+    forge_is_cloud_init_managed || return 0
+    [[ "$(forge_current_hostname)" == "${hostname}" ]] && return 0
+    log_error "cloud-init gestiona el hostname de este equipo y no coincide con el manifiesto."
+    log_error "Usa en el manifiesto el nombre actual, fija 'hostname:' en user-data (lo hace Forge en F1)"
+    log_error "o 'preserve_hostname: true'."
+    return "${FORGE_EXIT_PRECONDITION}"
+}
+
+# Un .env sin marcador no es una instalación previa si es la plantilla que deja
+# bootstrap.sh sin editar, o el que Forge iba a publicar (corte antes del
+# marcador). Cualquier otro contenido se trata como configuración legacy.
+forge_has_legacy_env() {
+    local compiled_env="$1"
+    [[ -e "${REPO_ROOT}/.env" ]] || return 1
+    cmp -s -- "${REPO_ROOT}/.env" "${REPO_ROOT}/.env.example" && return 1
+    cmp -s -- "${REPO_ROOT}/.env" "${compiled_env}" && return 1
+    return 0
+}
+
+# Decide si se puede aplicar. Solo lee: también se ejecuta en dry-run, y todo
+# rechazo ocurre antes de publicar nada. Devuelve 0 = aplicar, 10 = ya confirmado y
 # verificado (nada que hacer), o FORGE_EXIT_PRECONDITION.
 forge_preflight() {
-    local fingerprint="$1" hostname="$2" timezone="$3"
+    local fingerprint="$1" hostname="$2" timezone="$3" compiled_env="$4"
     local state_file
     state_file="$(forge_state_file)"
 
@@ -152,15 +175,12 @@ forge_preflight() {
             return 10
         fi
         log_info "Generación previa con la misma huella en estado '${prev_status}': se reaplica el plan."
-        return 0
-    fi
-
-    if [[ -e "${REPO_ROOT}/.env" ]]; then
+    elif forge_has_legacy_env "${compiled_env}"; then
         log_error "Hay una configuración legacy (${REPO_ROOT}/.env) sin marcador de Forge."
         log_error "Importar una instalación existente requiere su propio diseño; no se sobrescribe."
         return "${FORGE_EXIT_PRECONDITION}"
     fi
-    return 0
+    forge_check_hostname_owner "${hostname}"
 }
 
 # Publica <src> en <dst> de forma atómica: temporal en el mismo directorio y
@@ -200,11 +220,7 @@ forge_apply_hostname() {
     current="$(forge_current_hostname)"
 
     if forge_is_cloud_init_managed; then
-        if [[ "${current}" != "${hostname}" ]]; then
-            log_error "cloud-init gestiona el hostname de este equipo y no coincide con el manifiesto."
-            log_error "Fija 'hostname:' en user-data (lo hace Forge en F1) o 'preserve_hostname: true'."
-            return "${FORGE_EXIT_PRECONDITION}"
-        fi
+        forge_check_hostname_owner "${hostname}" || return $?
         log_info "Hostname gestionado por cloud-init y coherente con el manifiesto."
         return 0
     fi
@@ -301,6 +317,13 @@ _forge_run() {
     fi
     forge_log_plan "${compiled}/plan.json"
 
+    forge_preflight "${fingerprint}" "${hostname}" "${timezone}" "${compiled}/env" || rc=$?
+    if [[ ${rc} -eq 10 ]]; then
+        log_success "El equipo ya está en el estado del manifiesto (generación confirmada y verificada)."
+        return 0
+    fi
+    [[ ${rc} -ne 0 ]] && return "${rc}"
+
     if [[ "${DRY_RUN}" == "true" ]]; then
         log_info "[DRY-RUN] Hostname actual: '$(forge_current_hostname)' → '${hostname}'."
         log_info "[DRY-RUN] Zona actual: '$(forge_current_timezone)' → '${timezone}'."
@@ -311,13 +334,6 @@ _forge_run() {
         log_warning "[DRY-RUN] Sin cambios: no se escribe configuración ni se toca el host."
         return 0
     fi
-
-    forge_preflight "${fingerprint}" "${hostname}" "${timezone}" || rc=$?
-    if [[ ${rc} -eq 10 ]]; then
-        log_success "El equipo ya está en el estado del manifiesto (generación confirmada y verificada)."
-        return 0
-    fi
-    [[ ${rc} -ne 0 ]] && return "${rc}"
 
     log_section "Manifiesto: publicación"
     forge_publish "${compiled}" || rc=$?
