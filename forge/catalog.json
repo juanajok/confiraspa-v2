@@ -1,0 +1,57 @@
+{
+  "catalog_version": 1,
+  "roles": {
+    "library": { "path": "/media/Biblioteca", "env": "PATH_LIBRARY" },
+    "downloads": { "path": "/media/Descargas", "env": "PATH_DOWNLOADS" },
+    "backup": { "path": "/media/Backup", "env": "PATH_BACKUP" }
+  },
+  "derived_dirs": {
+    "DIR_TORRENTS": { "role": "downloads", "subpath": "torrents/completos" },
+    "DIR_TORRENTS_TEMP": { "role": "downloads", "subpath": "torrents/temp" },
+    "DIR_SERIES": { "role": "library", "subpath": "Series" },
+    "DIR_MOVIES": { "role": "library", "subpath": "Peliculas" },
+    "DIR_MUSIC": { "role": "library", "subpath": "Musica" },
+    "DIR_BOOKS": { "role": "library", "subpath": "Libros" }
+  },
+  "apps": {
+    "samba": { "roles": ["library"], "credentials": ["SMB_PASS"] },
+    "plex": { "roles": ["library"], "credentials": ["PLEX_CLAIM_TOKEN"] },
+    "minidlna": { "roles": ["library"], "credentials": [] },
+    "kavita": { "roles": ["library"], "credentials": [] },
+    "calibre": { "roles": ["library"], "credentials": [] },
+    "transmission": { "roles": ["downloads"], "credentials": ["TRANSMISSION_USER", "TRANSMISSION_PASS"] },
+    "amule": { "roles": ["downloads"], "credentials": ["AMULE_PASS", "AMULE_WEB_PASS"] },
+    "sonarr": { "roles": ["library", "downloads"], "credentials": [] },
+    "arr_suite": { "roles": ["library", "downloads"], "credentials": [] },
+    "bazarr": { "roles": ["library"], "credentials": [] },
+    "rsync": { "roles": ["backup"], "credentials": [] },
+    "webmin": { "roles": [], "credentials": [] }
+  },
+  "common": {
+    "system": { "hostname": "confiraspa", "timezone": "Etc/UTC" },
+    "storage": { "roles": [] },
+    "apps": { "enabled": [] },
+    "backup_defaults": { "schedule": "0 4 * * *", "retention": 7, "destinations": [] }
+  },
+  "profiles": {
+    "nas_familiar": {
+      "storage": { "roles": ["library", "backup"] },
+      "apps": { "enabled": ["samba"] },
+      "backup": { "destinations": [{ "type": "local", "role": "backup" }] }
+    },
+    "multimedia": {
+      "storage": { "roles": ["library", "backup"] },
+      "apps": { "enabled": ["samba", "plex"] },
+      "backup": { "destinations": [{ "type": "local", "role": "backup" }] }
+    },
+    "descargas": {
+      "storage": { "roles": ["library", "downloads"] },
+      "apps": { "enabled": ["transmission", "sonarr", "arr_suite", "bazarr"] }
+    },
+    "todo": {
+      "storage": { "roles": ["library", "downloads", "backup"] },
+      "apps": { "enabled": ["samba", "plex", "minidlna", "kavita", "calibre", "transmission", "sonarr", "arr_suite", "bazarr"] },
+      "backup": { "destinations": [{ "type": "local", "role": "backup" }] }
+    }
+  }
+}

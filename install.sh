@@ -7,6 +7,7 @@
 #   sudo ./install.sh --dry-run
 #   sudo ./install.sh --only samba
 #   sudo ./install.sh --only scripts/30-services/samba.sh
+#   sudo ./install.sh --manifest confiraspa.yaml [--dry-run]
 #   sudo ./install.sh --help
 
 set -euo pipefail
@@ -21,6 +22,7 @@ readonly LOCK_FILE="/run/lock/confiraspa_install.lock"
 # Variables globales de estado (modificadas por run_stage y setup_environment)
 DRY_RUN=false
 ONLY_FILTER=""
+MANIFEST_FILE=""
 LOG_FILE=""
 EXECUTED_COUNT=0
 
@@ -30,6 +32,10 @@ EXECUTED_COUNT=0
 source "${REPO_ROOT}/lib/colors.sh"
 source "${REPO_ROOT}/lib/utils.sh"
 source "${REPO_ROOT}/lib/validators.sh"
+# SECURITY: las rutas de Forge no se pueden heredar del entorno (lib/forge.sh
+# solo acepta que las fijen los tests al cargarla directamente).
+unset FORGE_STATE_DIR FORGE_HOSTS_FILE FORGE_ZONEINFO_DIR FORGE_CLOUD_CFG_DIR
+source "${REPO_ROOT}/lib/forge.sh"
 
 # =============================================================================
 # MANEJO DE ERRORES
@@ -60,6 +66,7 @@ usage() {
     cat <<'EOF'
 Uso:
   sudo ./install.sh [--dry-run] [--only <script|ruta_relativa>] [--help]
+  sudo ./install.sh --manifest <confiraspa.yaml> [--dry-run]
 
 Opciones:
   --dry-run             Simula la ejecución sin aplicar cambios reales.
@@ -67,13 +74,21 @@ Opciones:
                         Acepta:
                           - basename sin .sh   (ej. samba)
                           - ruta relativa      (ej. scripts/30-services/samba.sh)
+  --manifest <fichero>  Modo Forge (F0): valida y compila el manifiesto,
+                        aplica hostname y zona horaria y deja el plan de
+                        apps, discos y backups pendiente. No ejecuta etapas.
+                        Incompatible con --only. Ver DESIGN_FORGE.md.
   --help                Muestra esta ayuda.
+
+Códigos de salida en modo manifiesto:
+  2 manifiesto inválido · 3 precondición incumplida · 4 fallo al aplicar
 
 Ejemplos:
   sudo ./install.sh
   sudo ./install.sh --dry-run
   sudo ./install.sh --only samba
   sudo ./install.sh --only scripts/00-system/20-storage.sh
+  sudo ./install.sh --manifest confiraspa.yaml --dry-run
 EOF
 }
 
@@ -96,6 +111,15 @@ parse_args() {
                 ONLY_FILTER="$2"
                 shift 2
                 ;;
+            --manifest)
+                [[ $# -lt 2 ]] && {
+                    echo "ERROR: --manifest requiere un fichero." >&2
+                    usage
+                    exit 1
+                }
+                MANIFEST_FILE="$2"
+                shift 2
+                ;;
             --help|-h)
                 usage
                 exit 0
@@ -107,6 +131,12 @@ parse_args() {
                 ;;
         esac
     done
+
+    if [[ -n "${MANIFEST_FILE}" && -n "${ONLY_FILTER}" ]]; then
+        echo "ERROR: --manifest y --only son incompatibles." >&2
+        usage
+        exit 1
+    fi
 }
 
 # =============================================================================
@@ -149,7 +179,11 @@ setup_environment() {
     validate_root   # 1. Permisos — primero, antes de tocar nada
     _acquire_lock   # 2. Exclusión mutua — antes de abrir el log
     _init_log       # 3. Log — operativo para el resto del setup
-    _load_env       # 4. Variables de usuario — último, ya tenemos log si falla
+    # 4. Variables de usuario — último, ya tenemos log si falla. En modo
+    #    manifiesto no se cargan: el manifiesto se valida y compila antes, y
+    #    F0 no ejecuta etapas que las necesiten.
+    [[ -z "${MANIFEST_FILE}" ]] && _load_env
+    return 0
 }
 
 # =============================================================================
@@ -329,6 +363,26 @@ main() {
     log_info "IP detectada: ${host_ip}"
     log_info "Modo dry-run: ${DRY_RUN}"
     log_info "Log de sesión: ${LOG_FILE}"
+
+    if [[ -n "${MANIFEST_FILE}" ]]; then
+        local rc=0
+        forge_run_manifest "${MANIFEST_FILE}" || rc=$?
+        if [[ ${rc} -ne 0 ]]; then
+            log_error "Modo manifiesto terminado con código ${rc}. Consulta el log: ${LOG_FILE}"
+            exit "${rc}"
+        fi
+        [[ "${DRY_RUN}" == "true" ]] && log_warning "[DRY-RUN] Simulación completada. No se aplicaron cambios reales."
+        exit 0
+    fi
+
+    # En un equipo gestionado por manifiesto, el pipeline legacy completo se
+    # saltaría el plan (etapas aún no incorporadas al modo manifiesto). --only
+    # sigue disponible: es la vía del executor para operaciones concretas.
+    if [[ -z "${ONLY_FILTER}" ]] && forge_is_managed_host; then
+        log_error "Este equipo está gestionado por un manifiesto de Forge."
+        log_error "El pipeline completo no se ejecuta aquí; usa --only o las operaciones del executor."
+        exit 1
+    fi
 
     # Validar filtro --only antes de iterar para dar error temprano.
     if [[ -n "${ONLY_FILTER}" ]]; then
