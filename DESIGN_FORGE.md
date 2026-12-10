@@ -98,13 +98,23 @@ F0 solo cambia dos ajustes que convergen por sí mismos: aplicarlos dos veces de
 
 Los cambios de sistema pasan por `execute_cmd`, con `validate_var` antes de usar variables de entorno en operaciones sensibles. Los diagnósticos usan `lib/utils.sh`. El código de salida distingue entrada inválida, precondición incumplida y fallo de aplicación. El estado persistente identifica la fase fallida y si el reintento es seguro.
 
+### Implementación de F0
+
+- `forge/compile_manifest.py`: el loader restringido, la validación v1 y la resolución de perfiles, sin efectos en el host. Escribe en un directorio privado `normalized.json`, `fingerprint` (sha256 del documento normalizado canónico), `env`, `plan.json` y `projections/`.
+- `forge/catalog.json`: perfiles, apps con sus roles y credenciales requeridos, roles con rutas fijas y directorios derivados.
+- `lib/forge.sh`: compila una copia del manifiesto, comprueba si se puede aplicar, publica de forma atómica, aplica y verifica hostname y zona horaria, y escribe el marcador en `/var/lib/confiraspa/forge/state.json`.
+- `install.sh --manifest`: no carga `.env`, aplica la base y termina sin ejecutar etapas. En un equipo con marcador, el pipeline completo sin `--only` aborta.
+- `tests/test_forge_manifest.sh`: cubre el compilador y el flujo completo sobre un árbol temporal, con `hostnamectl`/`timedatectl` falsos.
+
+**Desviación consciente:** en F0, las proyecciones JSON (`mounts.json`, `backup_rsync.json`, `cloud_backups.json`, `retention.json`) se publican en el estado de Forge (`/var/lib/confiraspa/forge/projections/`) y **no** sustituyen `configs/static/`, que son ficheros versionados en el repositorio. Pasarán a `configs/static/` cuando cada etapa entre en el modo manifiesto con una forma explícita de indicar a los scripts su directorio de configuración. Ninguna etapa los consume en F0.
+
 ### Aceptación de F0
 
 - Un manifiesto válido nuevo genera la configuración prevista, aplica y verifica los ajustes base, y deja los servicios con requisitos pendientes sin arrancar. Se puede ejecutar con stdin cerrado.
 - Un manifiesto con un tipo incorrecto, una clave duplicada o desconocida, una cadena que no cumple su formato o un rol requerido ausente se rechaza antes de modificar el host. Ninguna entrada puede introducir una asignación o comando Bash.
 - El modo dry-run produce el mismo plan y deja intactos la configuración activa, los montajes, `fstab`, cron y los servicios. Regresiones cubiertas para los usos actuales de `--only` y del modo legacy en su instalación habitual.
 - Dos ejecuciones concurrentes excluyen al segundo escritor. Un corte inyectado entre sustituciones de archivos, o entre los ajustes base y el marcador, se resuelve volviendo a ejecutar el mismo manifiesto, que converge al mismo estado verificado. Una segunda ejecución sobre un estado confirmado no reescribe nada. Un manifiesto distinto sobre una configuración existente se rechaza antes de modificar el host.
-- El loader rechaza, cada uno con su prueba: clave duplicada, ancla/alias, etiqueta explícita, `<<`, `no`/`on` sin comillas donde el esquema espera cadena, entrada por encima de 64 KiB y anidación por encima de 16 niveles.
+- El loader rechaza, cada uno con su prueba: clave duplicada, ancla/alias, etiqueta explícita, `<<`, entrada por encima de 64 KiB y anidación por encima de 16 niveles. `no`/`on` sin comillas se leen como cadena, nunca como booleano: `hostname: no` es el hostname `"no"`.
 - En un host con cloud-init, el hostname sigue siendo el del manifiesto tras reiniciar.
 
 ## F1 · Forge en una Pi real
