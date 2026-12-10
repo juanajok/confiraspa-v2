@@ -11,8 +11,9 @@
 # No necesita root ni toca el host. Uso: bash tests/test_forge_manifest.sh
 #
 # Los asserts son expresiones entre comillas simples que `check` evalúa con
-# eval en el momento: que no se expandan al pasarlas es intencionado.
-# shellcheck disable=SC2016
+# eval en el momento: que no se expandan al pasarlas es intencionado (SC2016),
+# y las variables que solo se leen dentro de ellas parecen sin uso (SC2034).
+# shellcheck disable=SC2016,SC2034
 set -euo pipefail
 
 REPO_ROOT_REAL="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
