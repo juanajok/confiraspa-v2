@@ -28,3 +28,6 @@ venv/
 .vscode/
 .idea/
 *.code-workspace
+
+# Caché de Python (forge/, spike/)
+__pycache__/
