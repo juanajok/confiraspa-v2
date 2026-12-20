@@ -1,6 +1,6 @@
 # Confiraspa Forge
 
-**Estado.** Propuesta para revisión previa a la implementación de F0, según [CLAUDE.md](CLAUDE.md). El contrato amplía el modelo de configuración de [DESIGN_MVP.md §4](DESIGN_MVP.md#4-modelo-de-configuración-esquema-tipado) para la instalación inicial. Las funciones de producto siguen los hitos de [BACKLOG.md](BACKLOG.md).
+**Estado.** F0 implementada. F1 a F4 son propuestas previas a la [arquitectura de Confitura](docs/arquitectura.md). El contrato amplía el modelo de configuración de [DESIGN_MVP.md §4](docs/confiraspa/DESIGN_MVP.md#4-modelo-de-configuración-esquema-tipado) para la instalación inicial. Las funciones de producto siguen los hitos de [BACKLOG.md](docs/confiraspa/BACKLOG.md).
 
 ## Flujo de instalación
 

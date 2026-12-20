@@ -1,0 +1,42 @@
+# Arquitectura de Confitura
+
+El propietario instala Raspberry Pi OS, ejecuta un comando por SSH y continúa en el navegador. El primer arranque debe permitir dejar el servidor vacío. Elegir un perfil propone una selección que el propietario revisa antes de aplicarla.
+
+## Qué funciona hoy
+
+| Ruta | Responsabilidad actual | Límite |
+| --- | --- | --- |
+| [web/](../web/index.html) | Horizonte en HTML y CSS, simulación en `demo.js` | Funciona desde un archivo local. Carece de acceso al equipo. |
+| [src/confitura/](../src/confitura/system.py) | Lectura local de Linux y salida JSON por terminal | Sin red, cambios de estado ni dependencias externas. |
+| [forge/](../forge/catalog.json) | Catálogo y compilación del manifiesto v1 | F0 aplica nombre y zona horaria. Deja pendientes servicios, discos y copias. |
+| [spike/](../spike/README.md) | Experimento de API, socket Unix y trabajos en SQLite | Los procesos de prueba comparten usuario. Queda fuera del despliegue. |
+| [Confiraspa](confiraspa/README.md) | Aprovisionamiento existente por Bash | Conserva las rutas de `bootstrap.sh`, `install.sh`, `lib/`, `configs/` y `scripts/`. |
+
+El flujo por SSH tiene prioridad sobre la preparación de tarjetas con cloud-init. Se conserva el [contrato de Forge](../DESIGN_FORGE.md) para el manifiesto. El [MVP](confiraspa/DESIGN_MVP.md) y el [backlog](confiraspa/BACKLOG.md) recogen las propuestas anteriores.
+
+## Recorrido previsto
+
+1. **Instalación mínima.** El instalador comprueba la plataforma y prepara los usuarios, las unidades de systemd y el panel. Muestra la dirección y un código temporal en la sesión SSH. Ejecutar el instalador otra vez debe conservar la cuenta y la configuración. El flujo completo de Confiraspa instala servicios y por eso queda fuera de este paso.
+2. **Alta.** Horizonte y la API Python comparten origen HTTPS. El propietario presenta el código de un solo uso y crea la primera cuenta. La API funciona sin root. Las operaciones de escritura requieren sesión y protección CSRF. Solo el alta está disponible antes del emparejamiento.
+3. **Consulta.** La API autenticada ofrece `GET /api/v1/system` mediante el mismo lector que la terminal. La vista real se carga sin `demo.js`. Si una lectura falla muestra «Sin datos». Si se pierde la conexión conserva la hora de la última respuesta y señala que está desactualizada.
+4. **Plan.** La API entrega el catálogo de Forge y recibe una selección explícita. El servidor valida identificadores, calcula roles de almacenamiento y muestra requisitos pendientes. Se guarda la configuración deseada por separado de las credenciales y de las mediciones. La revisión debe reflejar exactamente las operaciones que se aplicarán.
+5. **Aplicación.** Las acciones autorizadas pasan al ejecutor por un socket Unix con permisos restringidos. El ejecutor vuelve a validar cada operación, la traduce a una invocación fija y serializa los cambios. La web nunca proporciona rutas de scripts, comandos ni contenido de `.env`. Cada cambio tiene un trabajo persistente con resultado y diagnóstico sin secretos. Una operación interrumpida debe poder identificarse al reiniciar.
+
+## Primera interfaz de lectura
+
+`python3 -m confitura` con `PYTHONPATH=src` devuelve una instantánea del equipo local. Los tamaños están en bytes. Cualquier campo superior puede valer `null` por separado.
+
+| Campo | Procedencia |
+| --- | --- |
+| `hostname` | Nombre local del sistema |
+| `uptime_seconds` | Segundos enteros del primer campo de `/proc/uptime` |
+| `memory` | `total_bytes` y `available_bytes` de MemTotal y MemAvailable en `/proc/meminfo` |
+| `root_disk` | `total_bytes` y `used_bytes` del sistema de archivos de la raíz |
+
+La consulta no califica la salud del servidor. Quedan pendientes temperatura, CPU, servicios y la integración HTTP.
+
+## Condiciones para conectar las piezas
+
+- **Catálogo.** Horizonte simula Radarr por separado y rclone como aplicación. Forge agrupa servicios en `arr_suite` y modela destinos de copias aparte. Hay que resolver esas diferencias y probar que una selección vacía sigue vacía al compilar antes de habilitar «Aplicar».
+- **Permisos.** Probar API, ejecutor y usuario ajeno con identidades distintas. Verificar el rechazo de operaciones desconocidas y el tratamiento de trabajos interrumpidos antes de autorizar cambios reales.
+- **Primera instalación.** En una Pi de prueba, verificar instalación y repetición, emparejamiento, diagnóstico y selección vacía. Después probar el ciclo de un único servicio, incluida la retirada conservando datos. La preparación destructiva de discos requiere una revisión propia con identificación del dispositivo y confirmación explícita.
