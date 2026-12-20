@@ -1,0 +1,21 @@
+.top-in{padding-block:12px}
+.marca::before,.astro{
+  content:"";display:block;border-radius:50%;aspect-ratio:1;
+  background:linear-gradient(var(--sol-1) 33%,transparent 33% 36%,var(--sol-2) 36% 60%,
+    transparent 60% 64%,var(--sol-3) 64% 82%,transparent 82% 87%,var(--sol-4) 87%);
+}
+.marca::before{width:30px}
+.astro{width:min(90%,340px);justify-self:center;filter:drop-shadow(0 0 38px var(--rejilla))}
+.suelo path{stroke:var(--rejilla);fill:none}
+#titulo{overflow-wrap:anywhere;margin-top:12px}
+#aviso{color:var(--aviso);margin-bottom:18px}
+#acceso{max-width:440px}
+.cifra{flex-basis:15rem}
+@media(max-width:820px){
+  .astro{width:105px;grid-row:1;justify-self:start}
+  .escena-in{gap:16px}
+}
+@media(max-width:460px){
+  .marca::before{display:none}
+  .herr .btn{padding-inline:7px;font-size:13px}
+}

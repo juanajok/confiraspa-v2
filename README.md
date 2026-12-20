@@ -2,7 +2,19 @@
 
 Confitura es un panel local en desarrollo para administrar un servidor doméstico sobre Raspberry Pi OS. El objetivo es ejecutar un script por SSH y elegir los servicios desde el navegador.
 
-## Probar Horizonte
+## Instalar el panel de lectura en una Pi de prueba
+
+Desde una copia de esta rama en Raspberry Pi OS con systemd, ejecuta por SSH
+
+```bash
+sudo bash deploy/install.sh
+```
+
+Abre la dirección HTTPS que muestra la terminal. **Antes de introducir el código, compara la huella SHA-256 del certificado con la impresa por SSH.** Si difieren, detente. Crea la contraseña de administración en el navegador. El código caduca en 15 minutos. Si caduca antes del alta, repite el comando.
+
+El panel consulta tiempo encendido, RAM y disco cada 15 segundos. El instalador conserva la cuenta al repetirse y reinicia el servicio. Todavía no gestiona aplicaciones ni discos. [Requisitos, efectos y diagnóstico](docs/instalacion.md).
+
+## Probar la maqueta de Horizonte
 
 Abre [web/index.html](web/index.html) en tu navegador desde una copia local del repositorio. Funciona sin servidor ni conexión a Internet. En **Asistente**, elige un perfil, ajusta las aplicaciones y revisa el resultado. Puedes desmarcarlas todas para empezar solo con Confitura.
 
@@ -31,7 +43,11 @@ Muestra en JSON el nombre del equipo, el tiempo encendido, la memoria y el espac
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 node --check web/demo.js
+node --check web/panel.js
+node tests/test_panel.js
+bash deploy/install.sh --dry-run
+systemd-analyze verify deploy/confitura.service
 bash tests/test_forge_manifest.sh
 ```
 
-La comprobación de JavaScript requiere Node.js solo en desarrollo. Las pruebas de Forge usan Bash, jq, Python con PyYAML y la base de zonas horarias.
+Las pruebas HTTPS requieren aiohttp, OpenSSL y acceso a loopback. La comprobación de JavaScript requiere Node.js solo en desarrollo. Las pruebas de Forge usan Bash, jq, Python con PyYAML y la base de zonas horarias.

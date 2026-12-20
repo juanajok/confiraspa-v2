@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Confitura · Panel local</title>
+  <link rel="stylesheet" href="/horizonte.css">
+  <link rel="stylesheet" href="/panel.css">
+  <script defer src="/panel.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-in">
+    <strong class="marca">confitura</strong>
+    <div class="herr">
+      <button class="btn sec" id="tema">Tema claro</button>
+      <button class="btn sec" id="salir" hidden>Salir</button>
+    </div>
+  </div>
+  <div class="franja"></div>
+</header>
+<main>
+  <div class="escena">
+    <div class="wrap escena-in">
+      <div>
+        <p id="parte">Horizonte · Panel local</p>
+        <h1 id="titulo">Conectando…</h1>
+        <p class="lead" id="detalle"></p>
+        <form id="acceso" hidden>
+          <div class="campo" id="alta">
+            <label for="codigo">Código de la terminal SSH</label>
+            <input id="codigo" autocomplete="one-time-code" maxlength="16" spellcheck="false">
+          </div>
+          <div class="campo">
+            <label for="clave">Contraseña de administración</label>
+            <input id="clave" type="password" minlength="12" maxlength="256" required autocomplete="current-password">
+          </div>
+          <div class="acciones"><button class="btn pri" id="entrar">Entrar</button></div>
+        </form>
+        <p id="aviso" role="alert"></p>
+        <div class="acciones" id="acciones" hidden><button class="btn" id="actualizar">Actualizar</button></div>
+      </div>
+      <div class="astro" aria-hidden="true"></div>
+    </div>
+    <svg class="suelo" viewBox="0 0 1200 100" preserveAspectRatio="none" aria-hidden="true">
+      <line class="hz" x2="1200"/>
+      <path d="M0 10H1200 M0 26H1200 M0 52H1200 M0 94H1200 M0 0L-600 100 M100 0L-400 100 M200 0L-200 100 M300 0L0 100 M400 0L200 100 M500 0L400 100 M600 0V100 M700 0L800 100 M800 0L1000 100 M900 0L1200 100 M1000 0L1400 100 M1100 0L1600 100"/>
+    </svg>
+  </div>
+  <section class="wrap" id="estado" aria-label="Estado del servidor" hidden>
+    <div class="cifras">
+      <div class="cifra"><b id="tiempo"></b><span>Tiempo encendido</span></div>
+      <div class="cifra"><b id="ram"></b><span>Memoria en uso</span><em id="ramDetalle"></em></div>
+      <div class="cifra"><b id="disco"></b><span>Disco del sistema en uso</span><em id="discoDetalle"></em></div>
+    </div>
+  </section>
+  <noscript>Activa JavaScript para consultar el panel.</noscript>
+</main>
+</body>
+</html>

@@ -7,6 +7,9 @@ El propietario instala Raspberry Pi OS, ejecuta un comando por SSH y continúa e
 | Ruta | Responsabilidad actual | Límite |
 | --- | --- | --- |
 | [web/](../web/index.html) | Horizonte en HTML y CSS, simulación en `demo.js` | Funciona desde un archivo local. Carece de acceso al equipo. |
+| [Panel local](../web/panel.html) | Consulta real por HTTPS con `panel.js` y los estilos de Horizonte | No carga la simulación. |
+| [Instalador](../deploy/install.sh) | Despliega la unidad de systemd y prepara el alta | Pendiente de validar en una Pi física. |
+| [API](../src/confitura/server.py) | aiohttp sirve los archivos del panel y la API autenticada | Cuenta única en SQLite, sesiones en memoria. Sin ejecutor. |
 | [src/confitura/](../src/confitura/system.py) | Lectura local de Linux y salida JSON por terminal | Sin red, cambios de estado ni dependencias externas. |
 | [forge/](../forge/catalog.json) | Catálogo y compilación del manifiesto v1 | F0 aplica nombre y zona horaria. Deja pendientes servicios, discos y copias. |
 | [spike/](../spike/README.md) | Experimento de API, socket Unix y trabajos en SQLite | Los procesos de prueba comparten usuario. Queda fuera del despliegue. |
@@ -14,7 +17,7 @@ El propietario instala Raspberry Pi OS, ejecuta un comando por SSH y continúa e
 
 El flujo por SSH tiene prioridad sobre la preparación de tarjetas con cloud-init. Se conserva el [contrato de Forge](../DESIGN_FORGE.md) para el manifiesto. El [MVP](confiraspa/DESIGN_MVP.md) y el [backlog](confiraspa/BACKLOG.md) recogen las propuestas anteriores.
 
-## Recorrido previsto
+## Recorrido del producto
 
 1. **Instalación mínima.** El instalador comprueba la plataforma y prepara los usuarios, las unidades de systemd y el panel. Muestra la dirección y un código temporal en la sesión SSH. Ejecutar el instalador otra vez debe conservar la cuenta y la configuración. El flujo completo de Confiraspa instala servicios y por eso queda fuera de este paso.
 2. **Alta.** Horizonte y la API Python comparten origen HTTPS. El propietario presenta el código de un solo uso y crea la primera cuenta. La API funciona sin root. Las operaciones de escritura requieren sesión y protección CSRF. Solo el alta está disponible antes del emparejamiento.
@@ -33,7 +36,9 @@ El flujo por SSH tiene prioridad sobre la preparación de tarjetas con cloud-ini
 | `memory` | `total_bytes` y `available_bytes` de MemTotal y MemAvailable en `/proc/meminfo` |
 | `root_disk` | `total_bytes` y `used_bytes` del sistema de archivos de la raíz |
 
-La consulta no califica la salud del servidor. Quedan pendientes temperatura, CPU, servicios y la integración HTTP.
+La consulta no califica la salud del servidor. Quedan pendientes temperatura, CPU, servicios y el diagnóstico de salud.
+
+El [panel de lectura](instalacion.md) implementa los tres primeros pasos. La API ofrece `GET /api/v1/auth/session` para identificar el estado del alta. Los POST de `setup`, `login` y `logout` bajo `/api/v1/auth/` requieren JSON, origen HTTPS coincidente y la cabecera `X-Confitura: 1`. No se habilita CORS. El servicio usa aiohttp del sistema para servir HTTP y gestionar peticiones sin un proceso adicional.
 
 ## Condiciones para conectar las piezas
 
