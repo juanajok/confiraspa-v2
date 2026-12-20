@@ -1,5 +1,16 @@
+# Confitura
 
-# 🚀 Confiraspa: Framework de Aprovisionamiento para Raspberry Pi
+Confitura es un panel local en desarrollo para administrar un servidor doméstico sobre Raspberry Pi OS. El objetivo es ejecutar un script por SSH y elegir los servicios desde el navegador.
+
+## Probar Horizonte
+
+Abre [web/index.html](web/index.html) en tu navegador desde una copia local del repositorio. Funciona sin servidor ni conexión a Internet. En **Asistente**, elige un perfil, ajusta las aplicaciones y revisa el resultado. Puedes desmarcarlas todas para empezar solo con Confitura.
+
+La maqueta utiliza datos ficticios. El alta, los trabajos y la instalación se simulan en el navegador. El cuadro de mando conserva sus datos de ejemplo. Los perfiles de la demo aún no están conectados a Forge.
+
+## Instalar Confiraspa
+
+La [versión v1.1.0](https://github.com/juanajok/confiraspa-v2/releases/tag/v1.1.0) conserva el aprovisionamiento por Bash anterior a Confitura. Las instrucciones siguientes corresponden a ese instalador y modifican el sistema. El panel se prueba por separado.
 
 ![Bash](https://img.shields.io/badge/Language-Bash-4EAA25?style=flat-square&logo=gnu-bash)
 ![Raspberry Pi](https://img.shields.io/badge/Platform-Raspberry%20Pi%20OS-C51A4A?style=flat-square&logo=raspberry-pi)
