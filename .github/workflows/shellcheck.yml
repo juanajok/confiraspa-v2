@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Ejecutar ShellCheck
         # FIX 18.5: antes 'ludeeus/action-shellcheck@master' (rama mutable).
         # SECURITY: fijado al SHA del tag 2.0.0. El repo publica los tags sin
@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout (historial completo)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0   # gitleaks escanea también el historial de commits
       - name: Ejecutar Gitleaks
