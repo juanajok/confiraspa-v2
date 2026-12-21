@@ -35,8 +35,16 @@ El flujo por SSH tiene prioridad sobre la preparación de tarjetas con cloud-ini
 | `uptime_seconds` | Segundos enteros del primer campo de `/proc/uptime` |
 | `memory` | `total_bytes` y `available_bytes` de MemTotal y MemAvailable en `/proc/meminfo` |
 | `root_disk` | `total_bytes` y `used_bytes` del sistema de archivos de la raíz |
+| `model`, `revision` | Árbol de dispositivos de la Pi y revisión alternativa en `/proc/cpuinfo` |
+| `os`, `kernel` | Nombre de la distribución y versión del kernel |
+| `cpu_times` | Contadores acumulados de tiempo total e inactivo en `/proc/stat`, incluida la espera de E/S en el tiempo inactivo |
+| `cpu_mhz`, `temperature_c` | Frecuencia de CPU 0 en MHz y sensor térmico de CPU en °C, si están disponibles |
+| `swap` | `total_bytes` y `available_bytes` de `/proc/meminfo` |
+| `zram` | `total_bytes` y `used_bytes` de los dispositivos ZRAM activos en `/proc/swaps` |
 
-La consulta no califica la salud del servidor. Quedan pendientes temperatura, CPU, servicios y el diagnóstico de salud.
+El navegador calcula el porcentaje de uso de CPU entre dos lecturas válidas. Reinicia la medición tras una desconexión o un cambio de sesión. El valor cero de swap indica que está inactiva. La capacidad de intercambio de ZRAM ya está incluida en el total de swap.
+
+Quedan pendientes la red, los servicios y el diagnóstico de salud. Ver la [hoja de ruta](hoja-de-ruta.md).
 
 El [panel de lectura](instalacion.md) implementa los tres primeros pasos. La API ofrece `GET /api/v1/auth/session` para identificar el estado del alta. Los POST de `setup`, `login` y `logout` bajo `/api/v1/auth/` requieren JSON, origen HTTPS coincidente y la cabecera `X-Confitura: 1`. No se habilita CORS. El servicio usa aiohttp del sistema para servir HTTP y gestionar peticiones sin un proceso adicional.
 

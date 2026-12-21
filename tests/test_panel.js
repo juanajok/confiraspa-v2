@@ -33,6 +33,8 @@ async function test() {
   ui.clave.value = 'clave simulada';
   replies.push([200, {}], [200, {
     hostname: 'pi.local', uptime_seconds: 90000,
+    model: 'Pi 4', cpu_times: {total: 120, idle: 20},
+    temperature_c: 0, cpu_mhz: 1500, swap: {total_bytes: 0},
     memory: {total_bytes: 4096, available_bytes: 1024}, root_disk: null
   }]);
   ui.acceso.onsubmit({preventDefault() {}});
@@ -43,6 +45,19 @@ async function test() {
   assert.equal(ui.ram.textContent, '75 %');
   assert.equal(ui.disco.textContent, 'Sin datos');
   assert.equal(ui.tiempo.textContent, '1 d 1 h 0 min');
+  assert.equal(ui.modelo.textContent, 'Pi 4');
+  assert.equal(ui.cpu.textContent, 'Midiendo…');
+  assert.equal(ui.temperatura.textContent, '0 °C');
+  assert.equal(ui.swap.textContent, 'Inactiva');
+  assert.equal(ui.zram.textContent, 'Sin datos');
+  replies.push([200, {cpu_times: {total: 220, idle: 85}, zram: {total_bytes: 2097152, used_bytes: 1048576}}]);
+  await poll();
+  assert.equal(ui.cpu.textContent, '35 %');
+  assert.equal(ui.zram.textContent, '1 MiB de 2 MiB');
+  assert.equal(ui.temperatura.textContent, 'Sin datos');
+  replies.push([200, {cpu_times: {total: 10, idle: 2}}]);
+  await poll();
+  assert.equal(ui.cpu.textContent, 'Sin datos');
   const stamp = ui.parte.textContent;
   replies.push([503]);
   await poll();
@@ -52,6 +67,8 @@ async function test() {
   await poll();
   assert.equal(ui.estado.hidden, true);
   assert.equal(ui.ram.textContent, '');
+  assert.equal(ui.modelo.textContent, '');
+  assert.equal(ui.cpu.textContent, '');
   assert.equal(ui.codigo.required, false);
   assert.equal(poll, undefined);
   console.log('OK: alta, métricas, desconexión y caducidad de sesión.');

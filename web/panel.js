@@ -3,6 +3,9 @@ const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(el => [
 let setup = false;
 let timer;
 let busy = false;
+let previous = null;
+const fields = ['tiempo', 'ram', 'ramDetalle', 'disco', 'discoDetalle', 'cpu', 'frecuencia',
+  'temperatura', 'modelo', 'revision', 'sistema', 'kernel', 'swap', 'zram'];
 
 async function api(path, body) {
   const options = {signal: AbortSignal.timeout(10000)};
@@ -29,16 +32,37 @@ function showForm(first) {
     ? 'El código caduca en 15 minutos. Elige una contraseña de al menos 12 caracteres.'
     : 'Usa la contraseña de administración de Confitura.';
   ui.entrar.textContent = first ? 'Crear cuenta y entrar' : 'Entrar';
-  for (const id of ['tiempo', 'ram', 'ramDetalle', 'disco', 'discoDetalle']) ui[id].textContent = '';
+  previous = null;
+  for (const id of fields) ui[id].textContent = '';
 }
 
 function size(value) {
-  return (value / 2 ** 30).toLocaleString('es', {maximumFractionDigits: 2}) + ' GiB';
+  const gib = value >= 2 ** 30;
+  return (value / (gib ? 2 ** 30 : 2 ** 20)).toLocaleString('es', {maximumFractionDigits: 2})
+    + (gib ? ' GiB' : ' MiB');
 }
 
 function metric(id, used, total) {
   ui[id].textContent = total ? Math.round(100 * used / total) + ' %' : 'Sin datos';
   ui[id + 'Detalle'].textContent = total ? size(used) + ' de ' + size(total) : '';
+}
+
+function processor(sample) {
+  const last = previous;
+  previous = sample;
+  if (!sample) return 'Sin datos';
+  if (!last) return 'Midiendo…';
+  const elapsed = sample.total - last.total;
+  const idle = sample.idle - last.idle;
+  if (elapsed <= 0 || idle < 0 || idle > elapsed) return 'Sin datos';
+  return Math.round(100 * (elapsed - idle) / elapsed) + ' %';
+}
+
+function swapUsage(sample) {
+  if (!sample) return 'Sin datos';
+  if (sample.total_bytes === 0) return 'Inactiva';
+  const used = sample.used_bytes ?? sample.total_bytes - sample.available_bytes;
+  return size(used) + ' de ' + size(sample.total_bytes);
 }
 
 async function refresh() {
@@ -49,6 +73,15 @@ async function refresh() {
   ui.titulo.textContent = data.hostname || 'Nombre sin datos';
   ui.parte.textContent = 'Última lectura · ' + new Date().toLocaleString('es');
   ui.detalle.textContent = 'Estado del servidor · Lectura cada 15 segundos';
+  ui.cpu.textContent = processor(data.cpu_times);
+  ui.frecuencia.textContent = data.cpu_mhz == null ? 'Frecuencia sin datos' : data.cpu_mhz + ' MHz · CPU 0';
+  ui.temperatura.textContent = data.temperature_c == null ? 'Sin datos' : data.temperature_c.toLocaleString('es') + ' °C';
+  ui.modelo.textContent = data.model || 'Sin datos';
+  ui.revision.textContent = data.revision || 'Sin datos';
+  ui.sistema.textContent = data.os || 'Sin datos';
+  ui.kernel.textContent = data.kernel || 'Sin datos';
+  ui.swap.textContent = swapUsage(data.swap);
+  ui.zram.textContent = swapUsage(data.zram);
   const t = data.uptime_seconds;
   ui.tiempo.textContent = t == null ? 'Sin datos' :
     Math.floor(t / 86400) + ' d ' + Math.floor(t / 3600 % 24) + ' h ' + Math.floor(t / 60 % 60) + ' min';
@@ -71,6 +104,7 @@ async function run(action) {
     await action();
     ui.aviso.textContent = '';
   } catch (error) {
+    previous = null;
     if (error.message === '401' && action === refresh) {
       showForm(false);
       ui.aviso.textContent = 'Tu sesión ha caducado.';

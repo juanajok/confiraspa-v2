@@ -50,8 +50,29 @@
   <section class="wrap" id="estado" aria-label="Estado del servidor" hidden>
     <div class="cifras">
       <div class="cifra"><b id="tiempo"></b><span>Tiempo encendido</span></div>
+      <div class="cifra"><b id="cpu"></b><span>Procesador en uso</span><em id="frecuencia"></em></div>
+      <div class="cifra"><b id="temperatura"></b><span>Temperatura de CPU</span></div>
       <div class="cifra"><b id="ram"></b><span>Memoria en uso</span><em id="ramDetalle"></em></div>
       <div class="cifra"><b id="disco"></b><span>Disco del sistema en uso</span><em id="discoDetalle"></em></div>
+    </div>
+    <div class="fichas">
+      <section>
+        <h2>Equipo</h2>
+        <dl>
+          <div><dt>Modelo</dt><dd id="modelo"></dd></div>
+          <div><dt>Revisión</dt><dd id="revision"></dd></div>
+          <div><dt>Sistema</dt><dd id="sistema"></dd></div>
+          <div><dt>Kernel</dt><dd id="kernel"></dd></div>
+        </dl>
+      </section>
+      <section>
+        <h2>Intercambio de memoria</h2>
+        <dl>
+          <div><dt>Swap total</dt><dd id="swap"></dd></div>
+          <div><dt>En ZRAM</dt><dd id="zram"></dd></div>
+        </dl>
+        <p>La swap total incluye la parte de ZRAM que se usa como intercambio.</p>
+      </section>
     </div>
   </section>
   <noscript>Activa JavaScript para consultar el panel.</noscript>

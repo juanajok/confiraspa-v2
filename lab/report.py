@@ -36,6 +36,9 @@ def status(folder, profile):
         result = "Sin confirmar reinstalación"
     else:
         result = "Sin confirmar alta"
+    base = folder / "base.img"
+    if base.exists() and first.stat().st_mtime_ns < base.stat().st_mtime_ns:
+        result = "Imagen anterior"
     return kib, result, first.parent.name
 
 

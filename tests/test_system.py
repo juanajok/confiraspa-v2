@@ -43,3 +43,53 @@ class SystemTests(unittest.TestCase):
                 result = snapshot(self.proc)
                 self.assertIsNone(result["uptime_seconds"])
                 self.assertIsNone(result["memory"])
+
+    def write(self, name, value):
+        target = self.proc / name
+        target.parent.mkdir(exist_ok=True, parents=True)
+        target.write_bytes(value if isinstance(value, bytes) else value.encode())
+
+    def test_hardware(self):
+        self.write("device-tree/model", b"Raspberry Pi 4 Model B\x00")
+        self.write("device-tree/system/linux,revision", bytes.fromhex("00c03111"))
+        self.write("etc/os-release", 'PRETTY_NAME="Debian GNU/Linux 13 (trixie)"\n')
+        self.write("sys/kernel/osrelease", "6.18-test\n")
+        self.write("stat", "cpu  15 2 3 40 10 5 1 4 11 2\ncpu0 77\n")
+        self.write("sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", "1500000\n")
+        self.write("sys/class/thermal/thermal_zone0/type", "wifi\n")
+        self.write("sys/class/thermal/thermal_zone0/temp", "66000\n")
+        self.write("sys/class/thermal/thermal_zone1/type", "cpu-thermal\n")
+        self.write("sys/class/thermal/thermal_zone1/temp", "47312\n")
+        result = snapshot(self.proc, self.proc)
+        self.assertEqual(result["model"], "Raspberry Pi 4 Model B")
+        self.assertEqual(result["revision"], "c03111")
+        self.assertEqual(result["os"], "Debian GNU/Linux 13 (trixie)")
+        self.assertEqual(result["kernel"], "6.18-test")
+        self.assertEqual(result["cpu_times"], {"total": 80, "idle": 50})
+        self.assertEqual(result["cpu_mhz"], 1500)
+        self.assertEqual(result["temperature_c"], 47.3)
+
+    def test_missing_and_invalid_sensors(self):
+        self.write("cpuinfo", "Revision : a02082\nSerial : privado\n")
+        self.write("stat", "cpu 1 2 bad 4 5")
+        self.write("sys/class/thermal/thermal_zone0/type", "cpu-thermal")
+        self.write("sys/class/thermal/thermal_zone0/temp", "9999999")
+        result = snapshot(self.proc, self.proc)
+        self.assertEqual(result["revision"], "a02082")
+        self.assertNotIn("privado", str(result))
+        for name in ("model", "temperature_c", "cpu_mhz", "cpu_times", "swap", "zram"):
+            self.assertIsNone(result[name], name)
+
+    def test_swap_and_zram(self):
+        self.write("meminfo", "SwapTotal: 768 kB\nSwapFree: 512 kB\n")
+        header = "Filename Type Size Used Priority\n"
+        self.write("swaps", header + "/dev/zram0 partition 256 32 10\n"
+                   "/swapfile file 256 96 -2\n/dev/zram1 partition 256 128 10\n")
+        result = snapshot(self.proc, self.proc)
+        self.assertEqual(result["swap"], {"total_bytes": 768*1024, "available_bytes": 512*1024})
+        self.assertEqual(result["zram"], {"total_bytes": 512*1024, "used_bytes": 160*1024})
+        self.write("swaps", header)
+        self.write("meminfo", "SwapTotal: 0 kB\nSwapFree: 0 kB\n")
+        result = snapshot(self.proc, self.proc)
+        self.assertEqual(result["swap"]["total_bytes"], 0)
+        self.assertEqual(result["zram"]["total_bytes"], 0)

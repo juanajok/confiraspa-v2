@@ -55,6 +55,11 @@ else:
 data = json.loads(call("/api/v1/system"))
 assert data["memory"]["total_bytes"] > 0 and data["root_disk"]["total_bytes"] > 0
 assert data["uptime_seconds"] >= 0
+assert data["model"].startswith("Raspberry Pi")
+assert data["os"] and data["kernel"] == os.uname().release
+assert data["cpu_times"]["total"] > 0
+assert data["swap"] is not None and data["zram"] is not None
+print("LAB_HARDWARE", data["model"], data["kernel"], data["temperature_c"])
 print("LAB_OK", stage, data["memory"]["total_bytes"] // 1024, "KiB")
 call("/api/v1/auth/logout", {})
 call("/api/v1/system", expected=401)
