@@ -31,3 +31,6 @@ venv/
 
 # Caché de Python (forge/, spike/)
 __pycache__/
+
+# Imágenes y resultados locales de QEMU
+/.lab-qemu/

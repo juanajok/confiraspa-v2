@@ -1,0 +1,10 @@
+[Unit]
+Description=Validación aislada de Confitura
+Requires=basic.target dbus.service
+After=basic.target dbus.service confitura.service
+[Service]
+Type=oneshot
+StandardOutput=journal+console
+StandardError=journal+console
+ExecStart=/bin/bash /lab/guest.sh
+TimeoutStartSec=12min

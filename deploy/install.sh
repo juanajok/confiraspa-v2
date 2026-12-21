@@ -69,8 +69,12 @@ PY
 systemctl daemon-reload
 systemctl enable confitura.service
 systemctl restart confitura.service
-status=$(curl --noproxy '*' -fsS --retry 8 --retry-connrefused --retry-delay 1 --max-time 4 \
-    --cacert "$config/cert.pem" https://127.0.0.1:8443/api/v1/auth/session)
+# systemd inicia Python antes de que el panel acepte conexiones TLS.
+if ! status=$(curl --noproxy '*' -fs --retry 60 --retry-connrefused --retry-delay 1 --retry-max-time 90 --max-time 10 \
+    --cacert "$config/cert.pem" https://127.0.0.1:8443/api/v1/auth/session); then
+    printf 'El panel no respondió por HTTPS. Revisa sudo journalctl -u confitura.service -n 50\n' >&2
+    exit 1
+fi
 printf 'Panel disponible en https://%s:8443/\n' "${ip:-127.0.0.1}"
 openssl x509 -in "$config/cert.pem" -noout -fingerprint -sha256
 setup=$(python3 -I -c 'import json,sys; print(json.load(sys.stdin)["setup"])' <<<"$status")

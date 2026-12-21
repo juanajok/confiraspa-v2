@@ -1,0 +1,54 @@
+#!/bin/bash
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+cd "${LAB_DIR:-$repo/.lab-qemu/arm64}"
+mkdir -p "$PWD/tmp"
+export TMPDIR="$PWD/tmp" TMP="$PWD/tmp" TEMP="$PWD/tmp"
+[[ -O . && $EUID -ne 0 ]] || exit 1
+umask 077
+exec 8>base.lock
+flock -n -x 8 || { echo 'Hay máquinas en ejecución.' >&2; exit 1; }
+image=2026-12-18-raspios-trixie-arm64-lite.img
+export LD_LIBRARY_PATH="$PWD/tools/usr/lib/x86_64-linux-gnu"
+export PATH="$PWD/tools/usr/bin:$PATH"
+mkdir -p payload/{web,src/confitura,deploy,debs}
+cp "$repo"/web/{panel.html,panel.js,panel.css,horizonte.css} payload/web/
+cp "$repo"/src/confitura/{__init__,server,system}.py payload/src/confitura/
+cp "$repo"/deploy/{install.sh,confitura.service} payload/deploy/
+cp "$repo"/lab/{check.py,guest.sh} payload/
+cp debs/python3*.deb payload/debs/
+chmod 644 payload/debs/*.deb
+date +%s >payload/epoch
+(cd payload/debs && dpkg-scanpackages . /dev/null >Packages && chmod 644 Packages)
+echo 'deb [trusted=yes] file:/lab/debs ./' >source
+echo 'proc /proc proc defaults 0 0' >fstab
+: >empty-id
+dd if="$image" of=root bs=1M skip=520 status=none
+{
+    echo 'rm /usr/lib/systemd/system.conf.d/40-rpi-enable-watchdog.conf'
+    echo 'rm /usr/lib/systemd/system-generators/rpi-swap-generator'
+    echo 'rm /etc/machine-id'
+    echo 'write empty-id /etc/machine-id'
+    echo 'rm /etc/fstab'
+    echo 'write fstab /etc/fstab'
+    echo 'rm /etc/apt/sources.list'
+    echo 'rm /etc/apt/sources.list.d/debian.sources'
+    echo 'rm /etc/apt/sources.list.d/raspi.sources'
+    echo 'write source /etc/apt/sources.list'
+    echo 'write guest.service /etc/systemd/system/confitura-lab.service'
+    echo "mkdir /lab"
+    find payload -mindepth 1 -type d -printf 'mkdir /lab/%P\n'
+    find payload -type f -printf 'write %p /lab/%P\n'
+} >commands
+install -m 0644 "$repo/lab/guest.service" guest.service
+debugfs -w -f commands root >debug.log 2>debug.err
+if grep -v '^debugfs ' debug.err; then exit 1; fi
+dd if="$image" of=card.new bs=1M count=520 status=none
+dd if=root of=card.new bs=1M seek=520 conv=notrunc,sparse status=none
+truncate -s 4G card.new
+mv card.new base.img
+: >root
+for dt in bcm2710-rpi-3-b bcm2711-rpi-4-b; do
+    cp "$dt.dtb" "$dt-lab.dtb"
+    fdtput -t s "$dt-lab.dtb" /soc/serial@7e201000/bluetooth status disabled
+done

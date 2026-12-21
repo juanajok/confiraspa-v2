@@ -1,0 +1,58 @@
+# Laboratorio de Confitura
+
+El laboratorio arranca Raspberry Pi OS Lite ARM64 en QEMU sin usar sudo, una SD física ni la red de la máquina anfitriona durante el ensayo. Cada perfil parte de la misma imagen y conserva los cambios en su propio disco qcow2 durante dos arranques.
+
+## Ejecución
+
+En Linux con Bash, usa la raíz del repositorio. La preparación requiere Internet, unos 15 GiB de disco libre, Python 3, QEMU ARM con `raspi4b`, qemu-img, las herramientas de árbol de dispositivos, APT, dpkg-dev, curl, 7z, xz, gzip, cpio, flock y debugfs. El anfitrión de referencia es Ubuntu amd64 con QEMU 10.2.1. Si faltan los binarios ARM de QEMU o fdtput, el preparador intenta extraer los paquetes de la distribución en la caché local. Sus bibliotecas compartidas deben estar disponibles.
+
+```bash
+bash lab/prepare.sh
+bash lab/matrix.sh pi3-1 pi4-1 pi5-4
+```
+
+Usa `bash lab/matrix.sh` para recorrer la matriz completa en serie. Cada arranque tiene un límite de 12 minutos. La emulación por software puede tardar varios minutos por perfil. Tras modificar Confitura vuelve a incorporar los archivos a la imagen antes de repetir las pruebas.
+
+```bash
+bash lab/build.sh
+bash lab/run.sh pi3-512m
+```
+
+La ruta predeterminada es `.lab-qemu/arm64/`, excluida de Git. En este repositorio se encuentra en el volumen `/mnt/Datos`. QEMU, APT y los scripts usan el subdirectorio `tmp/` para sus temporales. Para cambiarla exporta `LAB_DIR` con una ruta absoluta a un directorio dedicado en un disco local. Conserva los archivos de la caché juntos. Los discos de ensayo dependen de la imagen base y contienen credenciales aleatorias exclusivas de la prueba. No compartas los discos ni los reutilices en una Pi.
+
+## Perfiles
+
+| Perfil | CPU y máquina | Qué representa |
+| --- | --- | --- |
+| pi3-512m | Cortex-A53, raspi3b | Límite del kernel de 512 MiB en la Pi 3B emulada |
+| pi3-1 | Cortex-A53, raspi3b | Pi 3B con 1 GiB nominal |
+| pi4-1 | Cortex-A72, raspi4b | Pi 4B con el primer GiB visible para el kernel |
+| pi4-2, pi4-4, pi4-8 | Cortex-A72, virt | 2, 4 y 8 GiB de RAM virtual |
+| pi5-2, pi5-4, pi5-8, pi5-16 | Cortex-A76, virt | 2, 4, 8 y 16 GiB de RAM virtual |
+
+Los modelos de placa de [QEMU](https://www.qemu.org/docs/master/system/arm/raspi.html) usan el kernel y el árbol de dispositivos de la imagen de Raspberry Pi. Se desactiva el Bluetooth de la UART para usar la consola serie. La RAM disponible descuenta las reservas. En el modelo raspi4b de este entorno el kernel solo detectó 960 MiB antes de otras reservas.
+
+En los perfiles `virt`, QEMU asigna la memoria solicitada y cuatro CPU. Se usa el kernel ARM64 de Debian con un disco virtio y el sistema de archivos de Raspberry Pi OS. El campo `model` del árbol de dispositivos declara explícitamente la simulación para ejercitar el instalador. Estos perfiles permiten probar software y uso de memoria. No validan el reconocimiento físico de la placa, firmware, GPIO, almacenamiento real, temperaturas, alimentación ni rendimiento.
+
+## Cómo se valida
+
+1. El preparador verifica el SHA-256 de la [imagen oficial del 18 de diciembre de 2026](https://downloads.raspberrypi.com/raspios_lite_arm64/images/raspios_lite_arm64-2026-12-18/). Los desplazamientos de particiones y el PARTUUID corresponden a esa imagen. APT obtiene los paquetes ARM64 desde Debian Trixie usando el llavero y la lista de paquetes instalados de la imagen. Las versiones de Debian pueden cambiar.
+2. En la copia de prueba se configura un repositorio local con esos paquetes. Solo se copian el instalador, la unidad de systemd, los archivos necesarios del panel y el arnés de prueba. Se arranca una unidad de ensayo con systemd, sin cloud-init ni la puesta en marcha normal del escritorio o de la red. Se adaptan fstab, reloj, swap y watchdog, y se omiten tareas de arranque ajenas al panel. Estas modificaciones se limitan a la VM.
+3. El invitado ejecuta `deploy/install.sh` y verifica el certificado HTTPS desde loopback, el UID del servicio, el rechazo sin sesión, el alta, el rechazo de una segunda alta, las métricas y el cierre de sesión. Después reinstala y comprueba la misma contraseña.
+4. QEMU vuelve a arrancar con el mismo disco. La unidad de ensayo solicita el servicio, comprueba que está habilitado y activo y repite el acceso. Esto prueba persistencia y arranque bajo systemd. La entrada por SSH, el cortafuegos y el acceso desde otro equipo de la LAN quedan para una prueba física.
+
+Para consultar los registros más recientes sin arrancar ninguna máquina usa `python3 lab/report.py`. El resumen incluye la memoria que Linux ha podido utilizar y la última fase confirmada.
+
+Cada ejecución imprime la ruta de `install.log` y `reboot.log`. Busca `LAB_OK setup`, `LAB_OK repeat` y `LAB_OK reboot`. El ejecutor comprueba que la copia de Confitura incluida coincide con el código actual. La matriz registra PASS o FAIL por perfil y devuelve un código distinto de cero si falla alguno. Una prueba del panel puede superar sus comprobaciones aunque el kernel de la máquina virtual avise de periféricos ausentes.
+
+## Resultado del 21 de diciembre de 2026
+
+Los diez perfiles completaron alta, reinstalación y acceso después del reinicio con Raspberry Pi OS Lite Trixie ARM64 y QEMU 10.2.1. En `pi4-2` se repitió el segundo arranque sobre el mismo disco tras interrumpirse el proceso anfitrión. Se usaron los kernels `6.18.65+rpt-rpi-v8` en los modelos de placa y `6.12.117+deb13-arm64` en virt.
+
+El primer ensayo descubrió que el instalador podía abandonar la comprobación de HTTPS mientras Python todavía arrancaba. Se amplió la espera y se repitieron las pruebas con la corrección. La memoria que devolvió la API tras el reinicio fue la siguiente.
+
+| Familia | Perfil y memoria detectada en KiB |
+| --- | --- |
+| Pi 3 | 512 MiB → 490 024 · 1 GiB → 938 920 |
+| Pi 4 | 1 GiB → 938 756 · 2 GiB → 2 019 648 · 4 GiB → 4 012 620 · 8 GiB → 8 127 036 |
+| Pi 5 | 2 GiB → 2 019 648 · 4 GiB → 4 012 620 · 8 GiB → 8 127 036 · 16 GiB → 16 355 860 |

@@ -4,7 +4,7 @@ Esta versión está pensada para ensayos en una Raspberry Pi con Raspberry Pi OS
 
 ## Antes de instalar
 
-Trabaja desde una copia de la rama de desarrollo en la Pi. La release de Confiraspa v1.1.0 es anterior al panel. Necesitarás acceso por SSH, sudo, una dirección IPv4 privada y el puerto TCP 8443 disponible. La instalación descarga paquetes de APT si faltan dependencias.
+Trabaja desde una copia de la rama de desarrollo en la Pi. La release de Confiraspa v1.1.0 es anterior al panel. Necesitarás acceso por SSH, sudo, una dirección IPv4 privada y el puerto TCP 8443 disponible. La instalación descarga paquetes de APT si faltan dependencias. Tras iniciar el servicio espera a que HTTPS responda, con hasta 60 reintentos y un límite de 90 segundos para iniciar nuevos intentos.
 
 Desde la raíz puedes comprobar los archivos y ver las rutas previstas sin modificar el equipo.
 

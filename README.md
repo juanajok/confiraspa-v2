@@ -38,6 +38,15 @@ Muestra en JSON el nombre del equipo, el tiempo encendido, la memoria y el espac
 - [Prototipo experimental de ejecución de tareas](spike/README.md)
 - [Licencia MIT](LICENSE)
 
+## Laboratorio de Raspberry Pi
+
+El [laboratorio QEMU](lab/README.md) permite ensayar la instalación, la reinstalación y un segundo arranque con Raspberry Pi OS Lite ARM64. Incluye modelos de Pi 3 y 4 y perfiles ARM64 con distintas cantidades de memoria para Pi 4 y 5.
+
+```bash
+bash lab/prepare.sh
+bash lab/matrix.sh pi3-1 pi4-1 pi5-4
+```
+
 ## Comprobaciones locales
 
 ```bash
