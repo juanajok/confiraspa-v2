@@ -117,6 +117,7 @@ class SystemTests(unittest.TestCase):
         from confitura.system import _services
         self.write("var/lib/confitura/stopped-services", "smbd.service\nsonarr.service\n")
         self.write("usr/lib/systemd/system/transmission-daemon.service", "[Unit]")
+        self.write("run/systemd/generator.late/amule-daemon.service", "[Unit]")
         command.return_value = json.dumps([
             {"unit": unit + ".service", "active": active, "load": load}
             for unit, active, load in [
@@ -132,6 +133,7 @@ class SystemTests(unittest.TestCase):
         self.assertEqual(result["plexmediaserver.service"], "unknown")
         self.assertNotIn("radarr.service", result)
         self.assertEqual(result["transmission-daemon.service"], "inactive")
+        self.assertEqual(result["amule-daemon.service"], "inactive")
         command.assert_called_once()
 
     @patch("confitura.system._read_command")
