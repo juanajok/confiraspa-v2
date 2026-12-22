@@ -111,6 +111,19 @@
       <button class="btn sec" id="consultarDiscos">Consultar discos</button>
       <p role="status" id="lecturaDiscos"></p>
       <div id="discos" class="fichas"></div>
+      <form id="funciones" hidden>
+        <h3>Funciones de los discos</h3>
+        <p>Elige un volumen para cada función y revisa el resultado. Esta versión solo muestra la vista previa. No monta, formatea ni guarda nada.</p>
+        <div class="campos">
+          <div class="campo"><label for="library">Biblioteca</label><select id="library"></select></div>
+          <div class="campo"><label for="downloads">Descargas</label><select id="downloads"></select></div>
+          <div class="campo"><label for="backup">Copias</label><select id="backup"></select></div>
+        </div>
+        <p id="sinVolumenes" hidden>Ningún volumen se puede asignar. Cada ficha indica el motivo.</p>
+        <button class="btn sec" id="previsualizar">Ver cambios</button>
+        <p role="status" id="resumenPlan"></p>
+        <pre id="cambios" tabindex="0" aria-label="Cambios en fstab" hidden></pre>
+      </form>
     </section>
     <details>
       <summary>Historial de esta pestaña · últimas 60 lecturas</summary>

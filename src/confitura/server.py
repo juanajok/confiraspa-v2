@@ -15,6 +15,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from .mounts import annotate, parse_roles, plan
 from .storage import inventory
 from .system import snapshot
 
@@ -136,7 +137,18 @@ def create_app(state, assets, pairing):
     async def storage(request):
         if not authenticated(request):
             raise web.HTTPUnauthorized()
-        return web.json_response({"disks": await asyncio.to_thread(inventory)})
+        disks = await asyncio.to_thread(inventory)
+        return web.json_response({"disks": disks and annotate(disks)})
+
+    async def storage_plan(request):
+        if not authenticated(request):
+            raise web.HTTPUnauthorized()
+        try:
+            roles = parse_roles(await request.json())
+        except (ValueError, LookupError, RecursionError):
+            raise web.HTTPBadRequest()
+        # Se vuelve a leer: la selección puede proceder de una consulta antigua.
+        return web.json_response(await asyncio.to_thread(lambda: plan(roles, inventory())))
 
     files = {"/": ("panel.html", "text/html"), "/panel.js": ("panel.js", "text/javascript"),
              "/horizonte.css": ("horizonte.css", "text/css"), "/panel.css": ("panel.css", "text/css")}
@@ -154,6 +166,7 @@ def create_app(state, assets, pairing):
     app.router.add_post("/api/v1/auth/logout", logout)
     app.router.add_get("/api/v1/system", system)
     app.router.add_get("/api/v1/storage", storage)
+    app.router.add_post("/api/v1/storage/plan", storage_plan)
     return app
 
 

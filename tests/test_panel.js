@@ -116,6 +116,35 @@ async function test() {
   await scan([{...drive, name: 'sdb'}]);
   assert.equal(ui.discos.childElementCount, 1);
   assert.match(ui.discos.children[0].children[0].textContent, /sdb/);
+  const uuid = '11111111-1111-4111-8111-111111111111';
+  const volume = {name: 'sda1', uuid, filesystem: 'ext4', mounts: [], unavailable: null};
+  await scan([{...drive, volumes: [volume, {...volume, name: 'sda2', uuid: 'otro', unavailable: 'Sin UUID válido'}]}]);
+  assert.equal(ui.funciones.hidden, false);
+  assert.equal(ui.library.childElementCount, 2);
+  assert.equal(ui.sinVolumenes.hidden, true);
+  ui.library.value = uuid;
+  async function preview(result) {
+    replies.push([200, {errors: [], mounts: [], changes: [], ...result}]);
+    await ui.funciones.onsubmit({preventDefault() {}});
+  }
+  await preview({mounts: [{path: '/media/Biblioteca', create: true}], changes: ['+ UUID=x']});
+  assert.equal(calls.at(-1).url, '/api/v1/storage/plan');
+  assert.deepEqual(JSON.parse(calls.at(-1).options.body), {roles: {library: {uuid, disk: 'serial:123'}}});
+  assert.equal(ui.cambios.hidden, false);
+  assert.equal(ui.cambios.textContent, '+ UUID=x');
+  assert.match(ui.resumenPlan.textContent, /No se ha aplicado[^]*Biblioteca/);
+  ui.library.onchange();
+  assert.equal(ui.cambios.hidden, true);
+  await preview({errors: ['Biblioteca: Disco protegido.']});
+  assert.match(ui.resumenPlan.textContent, /No se puede[^]*protegido/);
+  assert.equal(ui.cambios.hidden, true);
+  await scan([{...drive, volumes: [volume]}]);
+  assert.equal(ui.library.value, uuid);
+  assert.equal(ui.resumenPlan.textContent, '');
+  await scan([]);
+  assert.equal(ui.library.value, '');
+  assert.equal(ui.sinVolumenes.hidden, false);
+  await scan([{...drive, volumes: [volume]}]);
   const stamp = ui.parte.textContent;
   replies.push([503]);
   await poll();
@@ -130,6 +159,8 @@ async function test() {
   assert.equal(ui.estado.hidden, true);
   assert.equal(ui.historial.childElementCount, 0);
   assert.equal(ui.discos.childElementCount, 0);
+  assert.equal(ui.funciones.hidden, true);
+  assert.equal(ui.library.childElementCount, 0);
   assert.equal(ui.interfaces.childElementCount, 0);
   assert.equal(ui.ram.textContent, '');
   assert.equal(ui.modelo.textContent, '');

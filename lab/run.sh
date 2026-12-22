@@ -11,7 +11,7 @@ profile=${1:-pi3-1}
 umask 077
 exec 8>base.lock
 flock -n -s 8 || { echo 'Se está preparando la imagen.' >&2; exit 1; }
-for file in deploy/{install.sh,confitura.service} src/confitura/{__init__,server,system,storage}.py web/{panel.html,panel.css,panel.js,horizonte.css}; do
+for file in deploy/{install.sh,confitura.service} src/confitura/{__init__,server,system,storage,mounts}.py web/{panel.html,panel.css,panel.js,horizonte.css}; do
     if ! cmp -s "$repo/$file" "payload/$file"; then
         echo "La imagen no contiene la versión actual de $file. Ejecuta bash lab/build.sh." >&2
         exit 1
@@ -30,8 +30,14 @@ if [[ $machine == virt ]]; then
     args=(-machine virt -cpu "$cpu" -smp 4 -m "${profile#*-}G" -kernel kernel/boot/vmlinuz-* -initrd initrd.img)
     qemu-system-aarch64 "${args[@]}" -machine "dumpdtb=$dir/virt.dtb" -display none -nic none
     fdtput -t s "$dir/virt.dtb" / model "Raspberry Pi ${profile:2:1} (simulated QEMU virt)"
-    args+=(-dtb "$dir/virt.dtb" -device "virtio-blk-device,drive=lab")
+    args+=(-dtb "$dir/virt.dtb")
     drive=none,id=lab
+    # Disco de datos desechable para la vista previa de montajes.
+    truncate -s 64M "$dir/data"
+    /usr/sbin/mkfs.ext4 -q -L lab-datos -U 11111111-1111-4111-8111-111111111111 "$dir/data"
+    # Linux numera los discos virtio en orden inverso. El último debe ser vda, que monta lab/init.
+    args+=(-drive "file=$dir/data,if=none,id=data,format=raw" -device "virtio-blk-device,drive=data,serial=lab-data"
+           -device "virtio-blk-device,drive=lab")
     cmd="console=ttyAMA0 root=/dev/vda2"
 else
     cp "$dt-lab.dtb" "$dir/board.dtb"

@@ -73,6 +73,17 @@ El [panel de lectura](instalacion.md) implementa los tres primeros pasos. La API
 - Se protegen los discos que contengan la raíz, incluso detrás de otras capas, comparando el número de dispositivo y el montaje de `/`. También se protege el disco de arranque montado en `/boot` o `/boot/firmware`, que puede ser distinto. Si la raíz no se puede localizar, todos se muestran protegidos. Esta marca es informativa. La API solo permite consultar y cualquier futuro ejecutor deberá repetir la identificación antes de escribir.
 - SMART usa las propiedades [ATA](https://storaged.org/doc/udisks2-api/latest/gdbus-org.freedesktop.UDisks2.Drive.Ata.html) y [NVMe](https://storaged.org/doc/udisks2-api/latest/gdbus-org.freedesktop.UDisks2.NVMe.Controller.html) de UDisks2 si ya está activo. «Datos disponibles» significa que existe una lectura previa. La salud del disco queda sin evaluar. La imagen Lite puede mostrar «Sin datos». El panel no inicia el servicio ni solicita pruebas físicas.
 
+## Vista previa de montajes
+
+«Ver cambios» envía la selección a `POST /api/v1/storage/plan`, con sesión y las mismas protecciones que los demás POST. El cuerpo es `{"roles": {"library": {"uuid": "…", "disk": "…"}}}`. Las funciones son `library`, `downloads` y `backup`, con las rutas del [catálogo de Forge](../forge/catalog.json). La respuesta contiene `errors`, `mounts` y `changes`. **No escribe, monta ni formatea.** Aplicar los cambios depende del ejecutor de [#36](https://github.com/juanajok/confiraspa-v2/issues/36).
+
+- La API vuelve a consultar los discos y exige que el UUID siga en el disco que se mostró al elegirlo.
+- Solo se asignan volúmenes ext4 con UUID único, fuera de discos protegidos y sin montar en otra ruta. El campo `unavailable` del inventario indica el motivo del rechazo. Cada función necesita su propio volumen.
+- Se rechazan los conflictos con líneas de `/etc/fstab` ajenas a Confitura y las rutas de destino que sean enlaces, tengan otro volumen montado o contengan archivos que quedarían ocultos.
+- La selección representa el estado completo de un bloque propio delimitado por `# BEGIN CONFITURA MOUNTS` y `# END CONFITURA MOUNTS`. Una función sin asignar retira su línea. El bloque de Confiraspa se trata como ajeno.
+- La respuesta solo incluye líneas de ese bloque, ya que el resto de `fstab` puede contener credenciales.
+- Las líneas usan `nofail` para arrancar aunque falte el disco, y `nosuid,nodev`. Con `nofail`, un servicio podría escribir en la SD si el disco no está. El ejecutor deberá impedirlo antes de habilitar los montajes.
+
 ## Condiciones para conectar las piezas
 
 - **Catálogo.** Horizonte simula Radarr por separado y rclone como aplicación. Forge agrupa servicios en `arr_suite` y modela destinos de copias aparte. Hay que resolver esas diferencias y probar que una selección vacía sigue vacía al compilar antes de habilitar «Aplicar».

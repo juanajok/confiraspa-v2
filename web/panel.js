@@ -36,6 +36,12 @@ function showForm(first) {
   knownDisks.clear();
   ui.discos.replaceChildren();
   ui.lecturaDiscos.textContent = '';
+  ui.funciones.hidden = true;
+  clearPlan();
+  for (const role of roles) {
+    ui[role].replaceChildren();
+    ui[role].value = '';
+  }
   networkSample = null;
   ui.diagnostico.hidden = true;
   bands.forEach((_, i) => band(i, '', ''));
@@ -197,8 +203,63 @@ const types = {sd: 'SD / microSD', mmc: 'MMC', usb: 'USB', nvme: 'NVMe', other: 
 const smartLabels = {unknown: 'Sin datos', unsupported: 'No compatible',
   disabled: 'Desactivado', available: 'Datos disponibles'};
 
+const roles = ['library', 'downloads', 'backup'];
+let choices = new Map();
+
+function clearPlan() {
+  ui.resumenPlan.textContent = ui.cambios.textContent = '';
+  ui.cambios.hidden = true;
+}
+
+function offerVolumes(disks) {
+  choices = new Map();
+  for (const disk of disks) {
+    for (const v of disk.volumes) {
+      if (!v.unavailable) choices.set(v.uuid, {disk: disk.id, label: [v.label || 'Sin etiqueta', v.name,
+        v.size_bytes == null ? null : size(v.size_bytes)].filter(Boolean).join(' · ')});
+    }
+  }
+  for (const role of roles) {
+    const chosen = ui[role].value;
+    ui[role].replaceChildren();
+    for (const [uuid, {label}] of [['', {label: 'Sin asignar'}], ...choices]) {
+      const option = document.createElement('option');
+      option.value = uuid;
+      option.textContent = label;
+      ui[role].append(option);
+    }
+    ui[role].value = choices.has(chosen) ? chosen : '';
+  }
+  ui.sinVolumenes.hidden = choices.size > 0;
+  ui.funciones.hidden = false;
+}
+
+async function previewMounts() {
+  clearPlan();
+  const selected = {};
+  for (const role of roles) {
+    const uuid = ui[role].value;
+    if (uuid) selected[role] = {uuid, disk: choices.get(uuid).disk};
+  }
+  const {errors, mounts, changes} = await api('storage/plan', {roles: selected});
+  if (errors.length) {
+    ui.resumenPlan.textContent = 'No se puede preparar el cambio.\n' + errors.join('\n');
+    return;
+  }
+  if (!changes.length) {
+    ui.resumenPlan.textContent = 'Sin cambios en /etc/fstab.';
+    return;
+  }
+  const folders = mounts.filter(m => m.create).map(m => m.path);
+  ui.resumenPlan.textContent = 'Vista previa de /etc/fstab. No se ha aplicado nada.' +
+    (folders.length ? '\nCarpetas que habría que crear: ' + folders.join(', ') : '');
+  ui.cambios.textContent = changes.join('\n');
+  ui.cambios.hidden = false;
+}
+
 async function readDisks() {
   ui.lecturaDiscos.textContent = 'Consultando discos…';
+  clearPlan();
   let disks;
   try {
     ({disks} = await api('storage'));
@@ -221,9 +282,10 @@ async function readDisks() {
     row(list, 'SMART', smartLabels[disk.smart] || 'Sin datos');
     for (const v of disk.volumes) {
       const usage = v.used_bytes == null ? 'Uso sin datos' : size(v.used_bytes) + ' en uso';
-      row(list, v.name, [v.filesystem, v.size_bytes == null ? null : size(v.size_bytes),
+      row(list, v.name, [v.label, v.filesystem, v.size_bytes == null ? null : size(v.size_bytes),
         v.partuuid && 'PARTUUID ' + v.partuuid, v.uuid && 'UUID ' + v.uuid,
-        v.mounts.join(' · ') || 'Sin montar', usage].filter(Boolean).join('\n'));
+        v.mounts.join(' · ') || 'Sin montar', usage,
+        !disk.protected && v.unavailable && 'No asignable · ' + v.unavailable].filter(Boolean).join('\n'));
     }
     if (!disk.volumes.length) row(list, 'Volúmenes', 'Sin detectar');
     if (disk.id) {
@@ -241,6 +303,7 @@ async function readDisks() {
       ui.discos.append(note);
     }
   }
+  offerVolumes(disks);
   ui.lecturaDiscos.textContent = new Date().toLocaleTimeString('es') + ' · Discos detectados · ' + disks.length;
 }
 
@@ -254,7 +317,7 @@ async function run(action) {
   if (busy) return;
   busy = true;
   clearTimeout(timer);
-  ui.consultarDiscos.disabled = ui.entrar.disabled = ui.actualizar.disabled = ui.salir.disabled = true;
+  ui.previsualizar.disabled = ui.consultarDiscos.disabled = ui.entrar.disabled = ui.actualizar.disabled = ui.salir.disabled = true;
   try {
     await action();
     ui.aviso.textContent = '';
@@ -265,7 +328,7 @@ async function run(action) {
       bands.forEach((_, i) => band(i, 'unknown', 'Sin conexión'));
       ui.alarmas.textContent = '';
     }
-    if (error.message === '401' && (action === refresh || action === readDisks)) {
+    if (error.message === '401' && (action === refresh || action === readDisks || action === previewMounts)) {
       showForm(false);
       ui.aviso.textContent = 'Tu sesión ha caducado.';
     } else if (error.message === '401') {
@@ -279,7 +342,7 @@ async function run(action) {
     }
   } finally {
     busy = false;
-    ui.consultarDiscos.disabled = ui.entrar.disabled = ui.actualizar.disabled = ui.salir.disabled = false;
+    ui.previsualizar.disabled = ui.consultarDiscos.disabled = ui.entrar.disabled = ui.actualizar.disabled = ui.salir.disabled = false;
     if (!ui.estado.hidden) timer = setTimeout(() => run(refresh), 15000);
   }
 }
@@ -295,6 +358,11 @@ ui.acceso.onsubmit = event => {
   });
 };
 ui.consultarDiscos.onclick = () => run(readDisks);
+ui.funciones.onsubmit = event => {
+  event.preventDefault();
+  return run(previewMounts);
+};
+for (const role of roles) ui[role].onchange = clearPlan;
 ui.salir.onclick = () => run(async () => {
   await api('auth/logout', {});
   showForm(false);
