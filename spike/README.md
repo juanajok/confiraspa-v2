@@ -1,6 +1,6 @@
 # Spike del executor — Confiraspa MVP (v2, endurecido)
 
-Prueba de concepto del modelo de privilegios del MVP (`DESIGN_MVP.md`):
+Prueba de concepto del modelo de privilegios del MVP ([diseño del MVP](../docs/confiraspa/DESIGN_MVP.md)):
 **web sin root → socket Unix → executor privilegiado con allowlist**.
 
 ## Qué demuestra (v2)

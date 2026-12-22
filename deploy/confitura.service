@@ -1,0 +1,28 @@
+[Unit]
+Description=Panel local Confitura
+After=network.target
+
+[Service]
+DynamicUser=yes
+User=confitura-panel
+StateDirectory=confitura
+StateDirectoryMode=0700
+WorkingDirectory=/opt/confitura
+LoadCredential=cert:/etc/confitura/cert.pem
+LoadCredential=key:/etc/confitura/key.pem
+LoadCredential=pair:/etc/confitura/pair.json
+ExecStart=/usr/bin/python3 -BsE -m confitura.server
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
+IPAddressDeny=any
+IPAddressAllow=127.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

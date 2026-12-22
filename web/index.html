@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Confitura Horizonte</title>
+<link rel="stylesheet" href="horizonte.css">
+</head>
+<body>
+<a class="saltar" href="#main">Saltar al contenido</a>
+<header class="top">
+  <div class="wrap top-in">
+    <a class="marca" href="#estado" aria-label="Confitura, ir a Estado">
+      <svg viewBox="0 0 48 48" aria-hidden="true"><use href="#logo"/></svg><span>confitura</span>
+    </a>
+    <nav class="nav" aria-label="Secciones">
+      <a href="#estado">Estado</a>
+      <a href="#salud">Salud <span class="badge" id="badge" aria-label="avisos"></span></a>
+      <a href="#apps">Aplicaciones</a>
+      <a href="#discos">Discos</a>
+      <a href="#copias">Copias</a>
+      <a href="#trabajos">Trabajos</a>
+      <a href="#ajustes">Ajustes</a>
+      <span class="sep" aria-hidden="true"></span>
+      <a href="#asistente">Asistente</a>
+      <a href="#sistema">Sistema</a>
+    </nav>
+    <div class="herr">
+      <span class="demo" title="Esta maqueta no se conecta a ninguna Raspberry Pi"><b>Demo ·</b>datos ficticios</span>
+      <button class="tema" id="tema" type="button" aria-pressed="false"><i aria-hidden="true"></i><span id="tema-txt">Latte</span></button>
+    </div>
+  </div>
+  <div class="franja" aria-hidden="true"></div>
+  <div class="banner" id="banner" role="alert" hidden><div class="wrap"><span class="st fallo">Sin conexión</span><p>No hay conexión con la Pi. Lo que ves es de las 09:41 y no se actualiza.</p><button class="btn mini" type="button" id="reintentar">Reintentar</button></div></div>
+</header>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <clipPath id="disco-logo"><circle cx="24" cy="22" r="16"/></clipPath>
+    <symbol id="logo" viewBox="0 0 48 48">
+      <g clip-path="url(#disco-logo)">
+        <rect x="0" y="6" width="48" height="13" fill="var(--sol-1)"/>
+        <rect x="0" y="20.5" width="48" height="7" fill="var(--sol-2)"/>
+        <rect x="0" y="29.5" width="48" height="4.5" fill="var(--sol-3)"/>
+        <rect x="0" y="36" width="48" height="2" fill="var(--sol-4)"/>
+      </g>
+      <rect x="3" y="41" width="42" height="3" fill="var(--tinta)"/>
+    </symbol>
+    <pattern id="rayado" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="2.5" height="6" fill="var(--noche)"/>
+    </pattern>
+  </defs>
+</svg>
+
+<main id="main">
+<!-- ================= ESTADO ================= -->
+<section data-vista="estado" aria-labelledby="h-estado">
+  <div class="escena">
+    <div class="wrap escena-in">
+      <div>
+        <p id="parte" style="font-size:15px;color:var(--tinta-3);margin-bottom:10px"></p>
+        <h1 id="h-estado"></h1>
+        <p class="lead" id="lead-estado"></p>
+        <div class="acciones" id="acc-estado"></div>
+      </div>
+      <div class="sol-caja">
+        <ul class="leyenda" id="leyenda" aria-label="Estado por etapa"></ul>
+        <svg id="sol-estado" viewBox="0 0 200 200" role="img" aria-label="Sol de estado: cuatro franjas, una por etapa"></svg>
+      </div>
+    </div>
+    <svg class="suelo" data-vp="72" viewBox="0 0 1200 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+  </div>
+  <div class="wrap">
+    <div class="cifras" id="cifras"></div>
+    <div class="rej-8-4 seccion">
+      <div>
+        <div class="cab"><h2>Servicios</h2><a href="#apps">Gestionar aplicaciones</a></div>
+        <div id="servicios"></div>
+        <div class="cab" style="margin-top:36px"><h2>Últimos trabajos</h2><a href="#trabajos">Ver todos</a></div>
+        <div id="trabajos-lista"></div>
+      </div>
+      <div>
+        <div class="cab"><h2>Copias</h2><a href="#copias">Abrir</a></div>
+        <div id="copias-lista"></div>
+        <div class="cab" style="margin-top:36px"><h2>Discos</h2><a href="#discos">Abrir</a></div>
+        <div id="discos-lista"></div>
+        <p class="nota">Cifras de ejemplo. En el producto llegan de la API tipada; «sin datos» nunca se muestra como «correcto».</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= SALUD ================= -->
+<section data-vista="salud" aria-labelledby="h-salud" hidden>
+  <div class="wrap salud-cab">
+    <p id="salud-hora" style="font-size:15px;color:var(--tinta-3);margin-bottom:10px"></p>
+    <h1 id="h-salud"></h1>
+    <p>Cada comprobación dice qué ha visto, por qué importa y qué puedes hacer. Ninguna acción se ejecuta sin crear un trabajo que puedas seguir.</p>
+    <div class="linea" id="linea" aria-hidden="true"></div>
+    <div class="filtros" role="group" aria-label="Filtrar comprobaciones" id="filtros"></div>
+    <div id="checks" aria-live="polite"></div>
+    <div class="acciones seccion" style="padding-top:28px">
+      <button class="btn" type="button" id="rediag">Repetir diagnóstico</button>
+      <span class="nota" style="margin:0">Crea un trabajo <code class="dato">health.run</code> simulado.</span>
+    </div>
+  </div>
+</section>
+
+<!-- ================= ASISTENTE ================= -->
+<section data-vista="asistente" aria-labelledby="h-asis" hidden>
+  <div class="asis">
+    <div class="asis-escena" aria-hidden="true">
+      <div class="cielo"><svg id="sol-asis" viewBox="0 0 200 200"></svg></div>
+      <svg class="suelo" data-vp="50" viewBox="0 0 1200 100" preserveAspectRatio="none"></svg>
+      <div class="pie" id="asis-pie"></div>
+    </div>
+    <form class="asis-form" id="asis-form" novalidate>
+      <ol class="pasos" id="pasos" aria-label="Pasos del asistente"></ol>
+      <div id="paso"></div>
+      <div class="nav-asis">
+        <button class="btn sec" type="button" id="atras">Atrás</button>
+        <button class="btn pri" type="submit" id="sig">Continuar</button>
+      </div>
+    </form>
+  </div>
+</section>
+
+<!-- ================= SISTEMA VISUAL ================= -->
+<section data-vista="sistema" aria-labelledby="h-sis" hidden>
+  <div class="wrap seccion">
+    <h1 id="h-sis" style="font-size:clamp(30px,4vw,46px)">Sistema visual Horizonte</h1>
+    <p style="margin-top:12px;max-width:62ch">Tokens y piezas vivas de esta página. El contraste se calcula aquí mismo con los colores del tema activo; cambia de tema para ver Latte.</p>
+    <div class="cab" style="margin-top:32px"><h2>Marca</h2></div>
+    <div class="marcas">
+      <div style="background:#11111b;color:#cdd6f4"><svg viewBox="0 0 48 48" aria-hidden="true" style="--sol-1:#f9e2af;--sol-2:#fab387;--sol-3:#f38ba8;--sol-4:#cba6f7;--tinta:#cdd6f4"><use href="#logo"/></svg>confitura</div>
+      <div style="background:#eff1f5;color:#4c4f69;border:1px solid var(--regla)"><svg viewBox="0 0 48 48" aria-hidden="true" style="--sol-1:#df8e1d;--sol-2:#fe640b;--sol-3:#d20f39;--sol-4:#8839ef;--tinta:#4c4f69"><use href="#logo"/></svg>confitura</div>
+    </div>
+    <div class="cab" style="margin-top:32px"><h2>Color del tema activo</h2></div>
+    <div class="muestras" id="muestras"></div>
+    <div class="cab" style="margin-top:32px"><h2>Estado</h2></div>
+    <div class="acciones" style="margin-top:16px;gap:24px">
+      <span class="st ok">Correcto</span><span class="st aviso">Atención</span><span class="st fallo">Fallo</span><span class="st pend">Pendiente</span><span class="st info">Información</span>
+    </div>
+    <p class="nota">Círculo = en calma. Triángulo = mira esto. Cuadrado = parado. Anillo vacío = aún no se sabe. Rombo = solo informa.</p>
+    <div class="cab" style="margin-top:32px"><h2>Tipografía</h2></div>
+    <div class="tipos">
+      <div><small>Título · Jost 600</small><p style="font-size:44px;font-weight:600;letter-spacing:-.02em;line-height:1.05">Tu servidor está bien</p></div>
+      <div><small>Sección · Jost 600 22</small><p style="font-size:22px;font-weight:600">Copias de seguridad</p></div>
+      <div><small>Texto · Jost 400 16</small><p>La copia local terminó a las 04:00 y se conservan cinco versiones.</p></div>
+      <div><small>Dato · Martian Mono</small><p class="dato" style="font-size:32px;font-weight:600;letter-spacing:-.04em">68 % · 43 °C</p></div>
+    </div>
+    <div class="cab" style="margin-top:32px"><h2>Auditoría de contraste</h2></div>
+    <p style="margin-top:12px" id="aud-res"></p>
+    <details class="auditoria"><summary id="aud-sum">Ver todos los pares</summary><div class="scroll"><table class="aud" id="aud-tabla"></table></div></details>
+    <div class="cab" style="margin-top:32px"><h2>Vacío, sin resultados y sin conexión</h2></div>
+    <p style="margin-top:12px;max-width:62ch">Ninguna pantalla se queda en blanco: dice por qué no hay nada y qué hacer. «Sin datos» nunca se pinta como correcto.</p>
+    <div class="vacios">
+      <div class="vacio-c"><span class="tipo">Primer uso</span><svg id="sol-vacio" viewBox="0 0 200 200" aria-hidden="true"></svg><h3>Aún no hay copias</h3><p>La primera se hará esta noche a las 04:00. Si no quieres esperar, puedes lanzarla ahora.</p><div><button class="btn" type="button">Hacer la primera copia</button></div></div>
+      <div class="vacio-c"><span class="tipo">Sin resultados</span><svg viewBox="0 0 72 72" aria-hidden="true"><circle cx="30" cy="30" r="20" fill="none" stroke="var(--tinta)" stroke-width="5"/><rect x="44" y="50" width="22" height="8" transform="rotate(45 44 50)" fill="var(--sol-2)"/></svg><h3>Nada se llama «jellyfin»</h3><p>El catálogo es cerrado: solo incluye lo que Confitura sabe mantener. Prueba con «películas» o mira las disponibles.</p><div><a class="btn sec" href="#apps">Ver aplicaciones</a></div></div>
+      <div class="vacio-c"><span class="tipo">Error</span><svg viewBox="0 0 72 72" aria-hidden="true"><rect x="10" y="10" width="52" height="52" fill="var(--fallo)"/><rect x="22" y="33" width="28" height="6" fill="var(--fondo)"/></svg><h3>No hay conexión con la Pi</h3><p>Puede que se esté reiniciando o que este dispositivo haya salido de la red de casa. Se muestra la hora del último dato.</p><div><button class="btn" type="button" id="sim-conexion">Simular pérdida de conexión</button></div></div>
+    </div>
+    <div class="cab" style="margin-top:32px"><h2>Controles</h2></div>
+    <div class="acciones" style="margin-top:16px">
+      <button class="btn pri" type="button">Acción principal</button>
+      <button class="btn" type="button">Secundaria</button>
+      <button class="btn sec" type="button">Terciaria</button>
+      <button class="btn peligro" type="button">Borrar y preparar</button>
+      <button class="btn" type="button" disabled>No disponible</button>
+    </div>
+  </div>
+</section>
+
+<!-- ================= APLICACIONES ================= -->
+<section data-vista="apps" aria-labelledby="h-apps" hidden>
+  <div class="wrap salud-cab vista">
+    <h1 id="h-apps" tabindex="-1"></h1>
+    <p>Solo aparecen las aplicaciones que Confitura sabe instalar, actualizar y quitar sin dejar restos. Cada botón crea un trabajo que puedes seguir en Trabajos.</p>
+    <div class="herr-vista">
+      <div class="buscar"><label for="q-apps" class="sr">Buscar aplicación</label><input id="q-apps" type="search" placeholder="Buscar: películas, copias, libros…" autocomplete="off"></div>
+      <div class="filtros" id="f-apps" role="group" aria-label="Mostrar aplicaciones"></div>
+    </div>
+    <div id="apps-lista" aria-live="polite"></div>
+  </div>
+</section>
+
+<!-- ================= DISCOS ================= -->
+<section data-vista="discos" aria-labelledby="h-discos" hidden>
+  <div class="wrap salud-cab vista">
+    <h1 id="h-discos" tabindex="-1"></h1>
+    <p>Las barras están a escala: su longitud es la capacidad real de cada disco y la parte rellena, lo ocupado. Nada se formatea sin que confirmes con el propio disco delante.</p>
+    <div class="escala" id="escala" role="img"></div>
+    <div class="cab" style="margin-top:36px"><h2>Detalle</h2></div>
+    <div id="discos-det"></div>
+    <div id="preparar" class="preparar" hidden></div>
+  </div>
+</section>
+
+<!-- ================= COPIAS ================= -->
+<section data-vista="copias" aria-labelledby="h-copias" hidden>
+  <div class="wrap salud-cab vista">
+    <h1 id="h-copias"></h1>
+    <p id="lead-copias"></p>
+    <div class="cal" id="cal" aria-label="Resultado de las copias en los últimos 28 días"></div>
+    <div class="rej-2"><div id="cp-local"></div><div id="cp-nube"></div></div>
+    <div id="cp-rest" style="margin-top:40px"></div>
+  </div>
+</section>
+
+<!-- ================= TRABAJOS ================= -->
+<section data-vista="trabajos" aria-labelledby="h-trab" hidden>
+  <div class="wrap salud-cab vista">
+    <h1 id="h-trab"></h1>
+    <p>Cada cambio en la Pi es un trabajo con su resultado. El diagnóstico está redactado: nunca incluye contraseñas ni claves; donde iría una verás «[oculto]».</p>
+    <div class="filtros" role="group" aria-label="Filtrar trabajos" id="f-trab"></div>
+    <div id="trab-lista" style="border-top:2px solid var(--tinta);margin-top:8px"></div>
+  </div>
+</section>
+
+<!-- ================= AJUSTES ================= -->
+<section data-vista="ajustes" aria-labelledby="h-aj" hidden>
+  <div class="wrap salud-cab vista">
+    <h1 id="h-aj">Ajustes</h1>
+    <p>Solo campos con un significado claro. Los secretos se guardan en la Pi y nunca vuelven al navegador.</p>
+    <div class="rej-2">
+      <div>
+        <div class="cab"><h2>Apariencia</h2></div>
+        <fieldset class="temas" id="temas"></fieldset>
+        <div class="cab" style="margin-top:40px"><h2>Servidor</h2></div>
+        <form id="f-srv" novalidate>
+          <div class="campo"><label for="aj-host">Nombre del servidor</label><input id="aj-host" value="raspberrypi" spellcheck="false" aria-describedby="aj-host-a aj-host-e"><span class="ayuda" id="aj-host-a">El panel estará en <span class="dato" id="aj-host-v">https://raspberrypi.local</span></span><span class="err" id="aj-host-e" hidden>Usa de 1 a 48 letras, números, puntos o guiones, sin espacios.</span></div>
+          <div class="campo"><label for="aj-tz">Zona horaria</label><select id="aj-tz"><option>Europe/Madrid</option><option>Atlantic/Canary</option><option>Europe/Lisbon</option><option>America/Mexico_City</option></select></div>
+          <div class="campo"><label for="aj-lang">Idioma del panel</label><select id="aj-lang" aria-describedby="aj-lang-a"><option>Español</option><option>Català</option><option>English</option></select><span class="ayuda" id="aj-lang-a">Cambia los textos del panel, no los de las aplicaciones.</span></div>
+          <div class="acciones" style="margin-top:24px"><button class="btn pri" type="submit">Guardar cambios</button></div>
+        </form>
+      </div>
+      <div>
+        <div class="cab"><h2>Acceso y seguridad</h2></div>
+        <div id="seg"></div>
+        <div class="cab" style="margin-top:40px"><h2>Actualizaciones</h2></div>
+        <div id="upd"></div>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<div class="tostadas" id="tostadas" role="status" aria-live="polite"></div>
+
+<script src="demo.js"></script>
+</body>
+</html>

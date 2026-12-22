@@ -1,0 +1,159 @@
+"""Panel local de lectura. Solo el alta escribe estado persistente."""
+
+import asyncio
+import hashlib
+import json
+import os
+import secrets
+import sqlite3
+import ssl
+import time
+from collections import deque
+from contextlib import closing
+from ipaddress import ip_address, ip_network
+from pathlib import Path
+
+from aiohttp import web
+
+from .system import snapshot
+
+NETWORKS = tuple(map(ip_network, ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
+COOKIE = "__Host-confitura"
+LIFETIME = 12 * 3600
+
+
+def derive(password, salt):
+    return hashlib.scrypt(password.encode(), salt=salt, n=2**17, r=8, p=1,
+                          maxmem=192 * 1024 * 1024)
+
+
+def local_peer(address):
+    return bool(address) and any(ip_address(address) in net for net in NETWORKS)
+
+
+@web.middleware
+async def protect(request, handler):
+    if not local_peer(request.remote):
+        raise web.HTTPForbidden()
+    if request.method == "POST":
+        if (request.headers.get("Origin") != "https://" + request.host
+                or request.headers.get("X-Confitura") != "1"
+                or request.content_type != "application/json"):
+            raise web.HTTPForbidden()
+    response = await handler(request)
+    response.headers.update({
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    })
+    return response
+
+
+def create_app(state, assets, pairing):
+    app = web.Application(middlewares=[protect], client_max_size=4096)
+    db = state / "admin.sqlite"
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS owner (id INTEGER PRIMARY KEY CHECK(id=1), salt BLOB, verifier BLOB)")
+        owner = conn.execute("SELECT salt, verifier FROM owner").fetchone()
+
+    sessions = {}
+    attempts = deque()
+    lock = asyncio.Lock()
+
+    def authenticated(request):
+        now = time.monotonic()
+        for key in list(sessions):
+            if sessions[key] <= now:
+                del sessions[key]
+        return request.cookies.get(COOKIE) in sessions
+
+    async def session(request):
+        return web.json_response({"setup": owner is None, "authenticated": authenticated(request)})
+
+    async def login(request):
+        nonlocal owner
+        try:
+            data = await request.json()
+        except (ValueError, LookupError, RecursionError):
+            raise web.HTTPBadRequest()
+        if not isinstance(data, dict):
+            raise web.HTTPBadRequest()
+        password = data.get("password")
+        if not isinstance(password, str) or not 12 <= len(password) <= 256:
+            raise web.HTTPBadRequest()
+        try:
+            password.encode()
+        except UnicodeError:
+            raise web.HTTPBadRequest()
+        enrolling = request.path.endswith("/setup")
+        async with lock:
+            if enrolling != (owner is None):
+                raise web.HTTPConflict()
+            now = time.monotonic()
+            while attempts and attempts[0] <= now - 60:
+                attempts.popleft()
+            if len(attempts) >= 8:
+                raise web.HTTPTooManyRequests()
+            attempts.append(now)
+            if enrolling:
+                code = data.get("code")
+                if (not isinstance(code, str) or not code.isascii()
+                        or time.time() >= pairing["expires"]
+                        or not secrets.compare_digest(hashlib.sha256(code.encode()).hexdigest(), pairing["digest"])):
+                    raise web.HTTPUnauthorized()
+                salt = secrets.token_bytes(16)
+                verifier = await asyncio.to_thread(derive, password, salt)
+                with closing(sqlite3.connect(db)) as conn, conn:
+                    conn.execute("INSERT INTO owner VALUES (1, ?, ?)", (salt, verifier))
+                owner = salt, verifier
+            else:
+                verifier = await asyncio.to_thread(derive, password, owner[0])
+                if not secrets.compare_digest(verifier, owner[1]):
+                    raise web.HTTPUnauthorized()
+            attempts.pop()
+            token = secrets.token_urlsafe(32)
+            sessions.pop(request.cookies.get(COOKIE), None)
+            if len(sessions) >= 16:
+                del sessions[next(iter(sessions))]
+            sessions[token] = time.monotonic() + LIFETIME
+        response = web.json_response({"authenticated": True})
+        response.set_cookie(COOKIE, token, secure=True, httponly=True, samesite="Strict",
+                            path="/", max_age=LIFETIME)
+        return response
+
+    async def logout(request):
+        sessions.pop(request.cookies.get(COOKIE), None)
+        response = web.json_response({"authenticated": False})
+        response.set_cookie(COOKIE, "", secure=True, httponly=True, path="/", max_age=0)
+        return response
+
+    async def system(request):
+        if not authenticated(request):
+            raise web.HTTPUnauthorized()
+        return web.json_response(await asyncio.to_thread(snapshot))
+
+    files = {"/": ("panel.html", "text/html"), "/panel.js": ("panel.js", "text/javascript"),
+             "/horizonte.css": ("horizonte.css", "text/css"), "/panel.css": ("panel.css", "text/css")}
+    resources = {url: ((assets / name).read_bytes(), mime) for url, (name, mime) in files.items()}
+
+    async def static(request):
+        body, mime = resources[request.path]
+        return web.Response(body=body, content_type=mime, charset="utf-8")
+
+    for path in files:
+        app.router.add_get(path, static)
+    app.router.add_get("/api/v1/auth/session", session)
+    app.router.add_post("/api/v1/auth/setup", login)
+    app.router.add_post("/api/v1/auth/login", login)
+    app.router.add_post("/api/v1/auth/logout", logout)
+    app.router.add_get("/api/v1/system", system)
+    return app
+
+
+if __name__ == "__main__":
+    credentials = Path(os.environ["CREDENTIALS_DIRECTORY"])
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(credentials / "cert", credentials / "key")
+    application = create_app(Path(os.environ["STATE_DIRECTORY"]), Path("web"),
+                             json.loads((credentials / "pair").read_text()))
+    web.run_app(application, host="0.0.0.0", port=8443, ssl_context=context, access_log=None)

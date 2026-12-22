@@ -1,0 +1,48 @@
+# Panel local de Confitura
+
+Esta versión está pensada para ensayos en una Raspberry Pi con Raspberry Pi OS Lite de 64 bits, Python 3.9 o posterior y systemd con soporte para LoadCredential. Se ha probado la API por HTTPS en Linux con datos locales. Queda por comprobar el despliegue en hardware real.
+
+## Antes de instalar
+
+Trabaja desde una copia de la rama de desarrollo en la Pi. La release de Confiraspa v1.1.0 es anterior al panel. Necesitarás acceso por SSH, sudo, una dirección IPv4 privada y el puerto TCP 8443 disponible. La instalación descarga paquetes de APT si faltan dependencias. Tras iniciar el servicio espera a que HTTPS responda, con hasta 60 reintentos y un límite de 90 segundos para iniciar nuevos intentos.
+
+Desde la raíz puedes comprobar los archivos y ver las rutas previstas sin modificar el equipo.
+
+```bash
+bash deploy/install.sh --dry-run
+```
+
+La simulación no comprueba el hardware, la red ni los permisos. Para instalar ejecuta
+
+```bash
+sudo bash deploy/install.sh
+```
+
+El script instala python3-aiohttp, OpenSSL, curl e iproute2 si hacen falta. Copia el panel a `/opt/confitura`, guarda el certificado y el resumen del código en `/etc/confitura` y habilita `confitura.service`. El proceso usa la cuenta de sistema dedicada `confitura-panel`, sin inicio de sesión, para que D-Bus pueda identificarlo incluso en Raspberry Pi OS Lite. La cuenta de administración se guarda en `/var/lib/confitura/admin.sqlite` con un verificador scrypt. El script no ejecuta las etapas de Confiraspa ni modifica el cortafuegos.
+
+## Primer acceso
+
+1. Desde la misma red abre la URL que aparece por SSH. En equipos con varias interfaces comprueba que la IP elegida sea la de la red doméstica. Si aparece 127.0.0.1, comprueba la conexión de la Pi y repite el instalador cuando disponga de IP privada.
+2. El certificado es autofirmado. Inspecciona sus detalles en el navegador y coteja la huella SHA-256 completa con la terminal antes de aceptar la excepción. Si no coincide, no introduzcas datos.
+3. Introduce el código temporal y elige una contraseña de 12 a 256 caracteres. Si el código caduca antes del alta, repite el instalador. Cada ejecución invalida el código anterior. La cuenta existente no se sustituye. Guarda la contraseña, ya que todavía no existe un flujo de recuperación.
+4. Comprueba el nombre del equipo, el tiempo encendido, la memoria y el disco. Espera una segunda lectura para ver el tráfico y revisa las [franjas del sol](arquitectura.md#el-sol-de-horizonte). Prueba «Salir» y vuelve a entrar. Las sesiones duran hasta 12 horas y se pierden al reiniciar el servicio.
+
+## Mantenimiento y límites
+
+El servicio escucha por IPv4 en 8443 y admite peticiones de loopback y rangos privados. Esto puede incluir otras redes privadas enrutadas. Evita redirecciones de puertos y proxies. Si el cortafuegos bloquea la conexión, revisa su política para tu subred. El panel no necesita acceso desde Internet.
+
+Repite el instalador tras un cambio de IP o para renovar el certificado cuando quede menos de una semana de su año de validez. Comprueba de nuevo la huella. La actualización reemplaza los archivos desplegados y carece de reversión automática.
+
+Para diagnosticar el arranque y consultar la huella desde SSH
+
+```bash
+systemctl status confitura.service
+sudo journalctl -u confitura.service -n 50 --no-pager
+sudo openssl x509 -in /etc/confitura/cert.pem -noout -fingerprint -sha256
+```
+
+Para detener el panel y desactivar el arranque automático conservando la cuenta
+
+```bash
+sudo systemctl disable --now confitura.service
+```

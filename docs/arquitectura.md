@@ -1,0 +1,71 @@
+# Arquitectura de Confitura
+
+El propietario instala Raspberry Pi OS, ejecuta un comando por SSH y continúa en el navegador. El primer arranque debe permitir dejar el servidor vacío. Elegir un perfil propone una selección que el propietario revisa antes de aplicarla.
+
+## Qué funciona hoy
+
+| Ruta | Responsabilidad actual | Límite |
+| --- | --- | --- |
+| [web/](../web/index.html) | Horizonte en HTML y CSS, simulación en `demo.js` | Funciona desde un archivo local. Carece de acceso al equipo. |
+| [Panel local](../web/panel.html) | Consulta real por HTTPS con `panel.js` y los estilos de Horizonte | No carga la simulación. |
+| [Instalador](../deploy/install.sh) | Despliega la unidad de systemd y prepara el alta | Pendiente de validar en una Pi física. |
+| [API](../src/confitura/server.py) | aiohttp sirve los archivos del panel y la API autenticada | Cuenta única en SQLite, sesiones en memoria. Sin ejecutor. |
+| [src/confitura/](../src/confitura/system.py) | Lectura local de Linux y salida JSON por terminal | Solo consulta Linux, iproute2 y systemd. |
+| [forge/](../forge/catalog.json) | Catálogo y compilación del manifiesto v1 | F0 aplica nombre y zona horaria. Deja pendientes servicios, discos y copias. |
+| [spike/](../spike/README.md) | Experimento de API, socket Unix y trabajos en SQLite | Los procesos de prueba comparten usuario. Queda fuera del despliegue. |
+| [Confiraspa](confiraspa/README.md) | Aprovisionamiento existente por Bash | Conserva las rutas de `bootstrap.sh`, `install.sh`, `lib/`, `configs/` y `scripts/`. |
+
+El flujo por SSH tiene prioridad sobre la preparación de tarjetas con cloud-init. Se conserva el [contrato de Forge](../DESIGN_FORGE.md) para el manifiesto. El [MVP](confiraspa/DESIGN_MVP.md) y el [backlog](confiraspa/BACKLOG.md) recogen las propuestas anteriores.
+
+## Recorrido del producto
+
+1. **Instalación mínima.** El instalador comprueba la plataforma y prepara los usuarios, las unidades de systemd y el panel. Muestra la dirección y un código temporal en la sesión SSH. Ejecutar el instalador otra vez debe conservar la cuenta y la configuración. El flujo completo de Confiraspa instala servicios y por eso queda fuera de este paso.
+2. **Alta.** Horizonte y la API Python comparten origen HTTPS. El propietario presenta el código de un solo uso y crea la primera cuenta. La API funciona sin root. Las operaciones de escritura requieren sesión y protección CSRF. Solo el alta está disponible antes del emparejamiento.
+3. **Consulta.** La API autenticada ofrece `GET /api/v1/system` mediante el mismo lector que la terminal. La vista real se carga sin `demo.js`. Si una lectura falla muestra «Sin datos». Si se pierde la conexión conserva la hora de la última respuesta y señala que está desactualizada.
+4. **Plan.** La API entrega el catálogo de Forge y recibe una selección explícita. El servidor valida identificadores, calcula roles de almacenamiento y muestra requisitos pendientes. Se guarda la configuración deseada por separado de las credenciales y de las mediciones. La revisión debe reflejar exactamente las operaciones que se aplicarán.
+5. **Aplicación.** Las acciones autorizadas pasan al ejecutor por un socket Unix con permisos restringidos. El ejecutor vuelve a validar cada operación, la traduce a una invocación fija y serializa los cambios. La web nunca proporciona rutas de scripts, comandos ni contenido de `.env`. Cada cambio tiene un trabajo persistente con resultado y diagnóstico sin secretos. Una operación interrumpida debe poder identificarse al reiniciar.
+
+## Primera interfaz de lectura
+
+`python3 -m confitura` con `PYTHONPATH=src` devuelve una instantánea del equipo local. Los tamaños están en bytes. Cualquier campo superior puede valer `null` por separado.
+
+| Campo | Procedencia |
+| --- | --- |
+| `hostname` | Nombre local del sistema |
+| `uptime_seconds` | Segundos enteros del primer campo de `/proc/uptime` |
+| `memory` | `total_bytes` y `available_bytes` de MemTotal y MemAvailable en `/proc/meminfo` |
+| `root_disk` | `total_bytes` y `used_bytes` del sistema de archivos de la raíz |
+| `model`, `revision` | Árbol de dispositivos de la Pi y revisión alternativa en `/proc/cpuinfo` |
+| `os`, `kernel` | Nombre de la distribución y versión del kernel |
+| `cpu_times` | Contadores acumulados de tiempo total e inactivo en `/proc/stat`, incluida la espera de E/S en el tiempo inactivo |
+| `cpu_mhz`, `temperature_c` | Frecuencia de CPU 0 en MHz y sensor térmico de CPU en °C, si están disponibles |
+| `swap` | `total_bytes` y `available_bytes` de `/proc/meminfo` |
+| `zram` | `total_bytes` y `used_bytes` de los dispositivos ZRAM activos en `/proc/swaps` |
+| `interfaces`, `sample_seconds` | `ip -j -s address show` y reloj monotónico del servidor. Cada interfaz incluye índice, nombre, enlace, direcciones y contadores de bytes recibidos y enviados |
+| `services` | Estado de servicios y temporizadores consultados con `systemctl list-units --all --output=json` y los archivos de unidades instaladas |
+| `alerts` | Alarma de baja tensión de hwmon y estado de limitación térmica de CPU en sysfs |
+
+El navegador calcula el porcentaje de uso de CPU entre dos lecturas válidas. Reinicia la medición tras una desconexión o un cambio de sesión. El valor cero de swap indica que está inactiva. La capacidad de intercambio de ZRAM ya está incluida en el total de swap.
+
+## El sol de Horizonte
+
+Las franjas se leen de arriba abajo. La leyenda da el resultado por escrito. Las rayas indican una incidencia y una franja tenue indica datos incompletos. Un aviso conocido tiene prioridad sobre una lectura ausente.
+
+| Franja | Qué comprueba |
+| --- | --- |
+| Sistema | Temperatura de CPU desde 80 °C, umbral de aviso del panel. Alarma de baja tensión del [controlador de la Pi](https://github.com/raspberrypi/linux/blob/rpi-6.12.y/drivers/hwmon/raspberrypi-hwmon.c) y limitación térmica activa de cpufreq cuando Linux publica esos sensores. La frecuencia instantánea por sí sola puede bajar en reposo. |
+| Red | Al menos una interfaz distinta de loopback con enlace y dirección IPv4 o IPv6. Incluye interfaces virtuales. No comprueba Internet ni la accesibilidad desde otro equipo. |
+| Servicios | Confitura, SSH, Samba, Plex, Transmission, Sonarr y Radarr si están instalados. Se comprueba la unidad de systemd. La respuesta de la aplicación queda fuera de esta prueba. |
+| Mantenimiento | Temporizadores de APT para actualización de índices y paquetes. Las copias quedan para [#39](https://github.com/juanajok/confiraspa-v2/issues/39). |
+
+El panel solo lee. Una unidad inactiva se muestra como «Parado por ti» si figura en `/var/lib/confitura/stopped-services`, con un nombre de unidad completo por línea. Ese registro opcional expresa las paradas solicitadas y debe retirarse la entrada al reanudar el servicio. Hasta que exista el ejecutor, el administrador puede mantenerlo por SSH. Una parada sin registro se muestra como «Inactivo». Un fallo siempre prevalece. Si la consulta falla se muestra «Sin datos».
+
+El tráfico medio requiere dos lecturas del mismo índice y nombre con enlace y contadores crecientes o iguales. Una desconexión, un reinicio de contadores o una nueva sesión reinician la medición. La pestaña conserva hasta 60 lecturas correctas en memoria, unos 15 minutos al ritmo normal. Actualizar manualmente también añade una fila. Recargar, salir o caducar la sesión vacía el historial.
+
+El [panel de lectura](instalacion.md) implementa los tres primeros pasos. La API ofrece `GET /api/v1/auth/session` para identificar el estado del alta. Los POST de `setup`, `login` y `logout` bajo `/api/v1/auth/` requieren JSON, origen HTTPS coincidente y la cabecera `X-Confitura: 1`. No se habilita CORS. El servicio usa aiohttp del sistema para servir HTTP y gestionar peticiones sin un proceso adicional.
+
+## Condiciones para conectar las piezas
+
+- **Catálogo.** Horizonte simula Radarr por separado y rclone como aplicación. Forge agrupa servicios en `arr_suite` y modela destinos de copias aparte. Hay que resolver esas diferencias y probar que una selección vacía sigue vacía al compilar antes de habilitar «Aplicar».
+- **Permisos.** Probar API, ejecutor y usuario ajeno con identidades distintas. Verificar el rechazo de operaciones desconocidas y el tratamiento de trabajos interrumpidos antes de autorizar cambios reales.
+- **Primera instalación.** En una Pi de prueba, verificar instalación y repetición, emparejamiento, diagnóstico y selección vacía. Después probar el ciclo de un único servicio, incluida la retirada conservando datos. La preparación destructiva de discos requiere una revisión propia con identificación del dispositivo y confirmación explícita.

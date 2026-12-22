@@ -1,0 +1,31 @@
+name: Confitura
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  panel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Preparar la API
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-aiohttp openssl
+      - name: Comprobar métricas y HTTPS en loopback
+        run: PYTHONPATH=src /usr/bin/python3 -m unittest discover -s tests -v
+      - name: Comprobar Horizonte
+        run: |
+          node --check web/demo.js
+          node --check web/panel.js
+          node tests/test_panel.js
+      - name: Simular la instalación y validar la unidad
+        run: |
+          bash deploy/install.sh --dry-run
+          systemd-analyze verify deploy/confitura.service

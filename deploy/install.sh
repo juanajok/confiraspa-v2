@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Instalación independiente del aprovisionamiento de Confiraspa.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+dest=/opt/confitura
+config=/etc/confitura
+unit=/etc/systemd/system/confitura.service
+files=(src/confitura/{__init__,server,system}.py web/{panel.html,horizonte.css,panel.css,panel.js} deploy/confitura.service)
+for file in "${files[@]}"; do
+    [[ -s "$file" ]] || { printf 'Falta %s\n' "$file" >&2; exit 1; }
+done
+if [[ ${1:-} == --dry-run ]]; then
+    printf 'Simulación sin cambios. Se instalarían python3-aiohttp, openssl, iproute2 y curl si faltan.\n'
+    printf 'Cuenta de sistema confitura-panel. Panel en %s, certificado en %s y unidad %s. HTTPS IPv4 en 8443.\n' "$dest" "$config" "$unit"
+    exit 0
+fi
+[[ $# == 0 && $EUID == 0 ]] || { printf 'Uso: sudo bash deploy/install.sh\n' >&2; exit 1; }
+[[ -d /run/systemd/system && -f /etc/debian_version ]] || { printf 'Se necesita Raspberry Pi OS con systemd.\n' >&2; exit 1; }
+if [[ ! -r /proc/device-tree/model ]] || ! grep -aq 'Raspberry Pi' /proc/device-tree/model; then
+    printf 'No se ha detectado una Raspberry Pi.\n' >&2; exit 1
+fi
+exec 9>/run/confitura-install.lock
+flock -n 9 || { printf 'Hay otra instalación en curso.\n' >&2; exit 1; }
+if [[ ! -f $config/managed ]] && [[ -e $dest || -e $config || -e $unit || -e /var/lib/confitura ]]; then
+    printf 'Ya existen rutas de Confitura sin marca de instalación. Se cancela.\n' >&2
+    exit 1
+fi
+if ! python3 -I -c 'import aiohttp, sys; assert sys.version_info >= (3, 9)' 2>/dev/null ||
+    ! command -v openssl >/dev/null || ! command -v ip >/dev/null || ! command -v curl >/dev/null; then
+    apt-get update
+    apt-get install -y --no-install-recommends python3-aiohttp openssl curl iproute2
+fi
+python3 -I -c 'import aiohttp, sys; assert sys.version_info >= (3, 9)'
+if [[ ! -f $config/managed ]]; then
+    python3 -I -c 'import socket
+with socket.socket() as sock:
+    sock.bind(("0.0.0.0", 8443))' || { printf 'Puerto 8443 no disponible.\n' >&2; exit 1; }
+fi
+# La imagen Lite puede carecer de resolución de usuarios dinámicos para D-Bus.
+if [[ ! -f $config/panel-user ]]; then
+    if getent passwd confitura-panel >/dev/null || getent group confitura-panel >/dev/null; then
+        printf 'Ya existe una cuenta o grupo confitura-panel sin marca de instalación.\n' >&2
+        exit 1
+    fi
+fi
+install -d -m 0700 "$config"
+touch "$config/managed"
+systemd-sysusers - <<'USERS'
+u confitura-panel - "Panel Confitura" /nonexistent /usr/sbin/nologin
+USERS
+touch "$config/panel-user"
+install -d -m 0755 "$dest" "$dest/confitura" "$dest/web"
+install -m 0644 src/confitura/{__init__,server,system}.py "$dest/confitura/"
+install -m 0644 web/{panel.html,horizonte.css,panel.css,panel.js} "$dest/web/"
+install -m 0644 deploy/confitura.service "$unit"
+umask 077
+if [[ ! -s $config/key.pem ]]; then
+    openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -out "$config/key.pem"
+fi
+ip=$(hostname -I | awk '{for(i=1;i<=NF;i++) if ($i ~ /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/) {print $i;exit}}')
+san="IP:127.0.0.1"
+if [[ -n $ip ]]; then san+=",IP:$ip"; fi
+previous_san=""
+if [[ -f $config/san ]]; then previous_san=$(<"$config/san"); fi
+if ! openssl x509 -in "$config/cert.pem" -checkend 604800 -noout >/dev/null 2>&1 ||
+    [[ $previous_san != "$san" ]]; then
+    openssl req -new -x509 -days 365 -key "$config/key.pem" -subj /CN=Confitura \
+        -addext "subjectAltName=$san" -out "$config/cert.pem"
+    printf '%s\n' "$san" > "$config/san"
+fi
+code=$(python3 -I - "$config/pair.json" <<'PY'
+import hashlib, json, secrets, sys, time
+code = secrets.token_hex(8)
+with open(sys.argv[1], 'w') as stream:
+    json.dump(dict(expires=time.time()+900, digest=hashlib.sha256(code.encode()).hexdigest()), stream)
+print(code)
+PY
+)
+systemctl daemon-reload
+systemctl enable confitura.service
+systemctl restart confitura.service
+# systemd inicia Python antes de que el panel acepte conexiones TLS.
+if ! status=$(curl --noproxy '*' -fs --retry 60 --retry-connrefused --retry-delay 1 --retry-max-time 90 --max-time 10 \
+    --cacert "$config/cert.pem" https://127.0.0.1:8443/api/v1/auth/session); then
+    printf 'El panel no respondió por HTTPS. Revisa sudo journalctl -u confitura.service -n 50\n' >&2
+    exit 1
+fi
+printf 'Panel disponible en https://%s:8443/\n' "${ip:-127.0.0.1}"
+openssl x509 -in "$config/cert.pem" -noout -fingerprint -sha256
+setup=$(python3 -I -c 'import json,sys; print(json.load(sys.stdin)["setup"])' <<<"$status")
+if [[ $setup == True ]]; then
+    printf 'Código de alta válido 15 minutos: %s\n' "$code"
+else
+    printf 'Se conserva la cuenta existente. Vuelve a iniciar sesión.\n'
+fi
