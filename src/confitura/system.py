@@ -190,8 +190,8 @@ def _interfaces():
 
 
 UNITS = ("confitura.service", "ssh.service", "smbd.service", "plexmediaserver.service",
-         "transmission-daemon.service", "sonarr.service", "radarr.service",
-         "apt-daily.timer", "apt-daily-upgrade.timer")
+         "transmission-daemon.service", "amule-daemon.service", "sonarr.service",
+         "radarr.service", "apt-daily.timer", "apt-daily-upgrade.timer")
 
 
 def _services(root):
@@ -214,7 +214,9 @@ def _services(root):
             # Una unidad instalada e inactiva puede haberse descargado de memoria.
             if not any((root / directory / name).is_file()
                        for directory in ("etc/systemd/system", "run/systemd/system",
-                                         "usr/local/lib/systemd/system", "usr/lib/systemd/system")):
+                                         "usr/local/lib/systemd/system", "usr/lib/systemd/system",
+                                         # aMule 2.3.3 solo trae script SysV: systemd genera aquí su unidad.
+                                         "run/systemd/generator.late")):
                 continue
             active = "inactive"
         elif unit.get("active") == "failed":
