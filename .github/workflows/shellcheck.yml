@@ -6,10 +6,16 @@ on:
   pull_request:
     branches: [ "main" ]
 
+# SECURITY: sin permisos por defecto; cada trabajo declara solo los que usa
+# (alertas actions/missing-workflow-permissions de CodeQL).
+permissions: {}
+
 jobs:
   shellcheck:
     name: ShellCheck (validar scripts bash)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read   # leer el código para analizarlo
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -27,6 +33,11 @@ jobs:
   gitleaks:
     name: Gitleaks (detección de secretos)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read        # leer el código y su historial
+      # Lista los commits del PR. Sin escritura no puede comentar el PR, pero
+      # el trabajo sigue fallando si encuentra un secreto, como hasta ahora.
+      pull-requests: read
     steps:
       - name: Checkout (historial completo)
         uses: actions/checkout@v7
