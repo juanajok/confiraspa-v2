@@ -3,7 +3,7 @@ set -euo pipefail
 grep -q 'systemd.unit=confitura-lab.service' /proc/cmdline || exit 1
 cd /lab
 umask 077
-trap 'echo LAB_FAIL line=$LINENO; journalctl -u dbus.service -u confitura.service -n 16 --no-pager; systemctl --no-block poweroff' ERR
+trap 'echo LAB_FAIL line=$LINENO; journalctl -u dbus.service -u confitura.service -u confitura-executor.service -n 24 --no-pager; systemctl --no-block poweroff' ERR
 printf 'LAB_MODEL %s\n' "$(tr -d '\0' </proc/device-tree/model)"
 grep MemTotal /proc/meminfo
 uname -r
@@ -25,7 +25,7 @@ if [[ ! -e /lab/installed ]]; then
     echo LAB_REBOOT
     systemctl --no-block reboot
 else
-    systemctl is-enabled confitura.service
+    systemctl is-enabled confitura.service confitura-executor.service confitura-executor.socket
     for _ in {1..60}; do
         if systemctl is-active --quiet confitura.service; then break; fi
         sleep 1

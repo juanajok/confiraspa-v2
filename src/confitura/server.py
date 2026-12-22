@@ -15,6 +15,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from .client import SOCKET, call
 from .mounts import annotate, parse_roles, plan
 from .storage import inventory
 from .system import snapshot
@@ -51,7 +52,7 @@ async def protect(request, handler):
     return response
 
 
-def create_app(state, assets, pairing):
+def create_app(state, assets, pairing, executor=SOCKET):
     app = web.Application(middlewares=[protect], client_max_size=4096)
     db = state / "admin.sqlite"
     with closing(sqlite3.connect(db)) as conn:
@@ -150,6 +151,21 @@ def create_app(state, assets, pairing):
         # Se vuelve a leer: la selección puede proceder de una consulta antigua.
         return web.json_response(await asyncio.to_thread(lambda: plan(roles, inventory())))
 
+    async def jobs(request):
+        if not authenticated(request):
+            raise web.HTTPUnauthorized()
+        job = request.match_info.get("job")
+        query = ("job.get", {"id": job}) if job else ("job.list",)
+        try:
+            answer = await asyncio.to_thread(call, *query, path=executor)
+        except (OSError, ValueError):
+            raise web.HTTPServiceUnavailable()
+        if answer.get("error") == "not_found":
+            raise web.HTTPNotFound()
+        if "error" in answer:
+            raise web.HTTPServiceUnavailable()
+        return web.json_response(answer)
+
     files = {"/": ("panel.html", "text/html"), "/panel.js": ("panel.js", "text/javascript"),
              "/horizonte.css": ("horizonte.css", "text/css"), "/panel.css": ("panel.css", "text/css")}
     resources = {url: ((assets / name).read_bytes(), mime) for url, (name, mime) in files.items()}
@@ -167,6 +183,8 @@ def create_app(state, assets, pairing):
     app.router.add_get("/api/v1/system", system)
     app.router.add_get("/api/v1/storage", storage)
     app.router.add_post("/api/v1/storage/plan", storage_plan)
+    app.router.add_get("/api/v1/jobs", jobs)
+    app.router.add_get("/api/v1/jobs/{job:[0-9a-f]{16}}", jobs)
     return app
 
 

@@ -56,7 +56,7 @@ node --check web/demo.js
 node --check web/panel.js
 node tests/test_panel.js
 bash deploy/install.sh --dry-run
-systemd-analyze verify deploy/confitura.service
+systemd-analyze verify deploy/confitura.service deploy/confitura-executor.{service,socket}
 bash tests/test_forge_manifest.sh
 ```
 

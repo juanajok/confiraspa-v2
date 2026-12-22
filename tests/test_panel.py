@@ -1,16 +1,20 @@
 """Prueba HTTPS sobre loopback, sin root ni estado de producción."""
 import asyncio
 import hashlib
+import os
 import secrets
+import socket
 import ssl
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 
 from aiohttp import ClientSession, CookieJar, web
 
+from confitura.executor import Executor
 from confitura.server import COOKIE, create_app, local_peer
 
 
@@ -36,7 +40,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
 
     async def start(self):
         assets = Path(__file__).resolve().parents[1] / "web"
-        self.runner = web.AppRunner(create_app(self.state, assets, self.pair))
+        self.runner = web.AppRunner(create_app(self.state, assets, self.pair, self.state / "executor.sock"))
         await self.runner.setup()
         self.addAsyncCleanup(self.runner.cleanup)
         site = web.TCPSite(self.runner, "127.0.0.1", 0, ssl_context=self.tls)
@@ -61,6 +65,8 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.get("/api/v1/system")).status, 401)
         self.assertEqual((await self.get("/api/v1/storage")).status, 401)
         self.assertEqual((await self.post("../storage/plan", roles={})).status, 401)
+        self.assertEqual((await self.get("/api/v1/jobs")).status, 401)
+        self.assertEqual((await self.get("/api/v1/jobs/" + "0" * 16)).status, 401)
         args = dict(code=self.code, password=self.password)
         self.assertEqual((await self.post("setup", origin="https://otro.local", **args)).status, 403)
         self.assertEqual((await self.post("setup", code="x", password=self.password)).status, 401)
@@ -69,6 +75,24 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         for _ in range(6):
             await self.post("setup", **args)
         self.assertEqual((await self.post("setup", **args)).status, 429)
+
+    async def test_jobs(self):
+        await self.post("setup", code=self.code, password=self.password)
+        # Sin ejecutor, el resto del panel sigue disponible.
+        self.assertEqual((await self.get("/api/v1/jobs")).status, 503)
+        self.assertEqual((await self.get("/api/v1/system")).status, 200)
+        executor = Executor(self.state, {os.getuid(): "panel"}, {}, ())
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(self.state / "executor.sock"))
+            listener.listen()
+            threading.Thread(target=executor.serve, args=(listener,), daemon=True).start()
+            self.assertEqual(await (await self.get("/api/v1/jobs")).json(), {"jobs": []})
+            job = executor.jobs.create("x", "test.run", "panel", {})
+            self.assertEqual(await (await self.get("/api/v1/jobs/" + job["id"])).json(), {"job": job})
+            self.assertEqual((await self.get("/api/v1/jobs/" + "0" * 16)).status, 404)
+            self.assertEqual((await self.get("/api/v1/jobs/otro")).status, 404)
+            executor.peers = {}
+            self.assertEqual((await self.get("/api/v1/jobs")).status, 503)
 
     async def test_lifecycle(self):
         args = dict(code=self.code, password=self.password)

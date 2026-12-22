@@ -18,7 +18,9 @@ La simulación no comprueba el hardware, la red ni los permisos. Para instalar e
 sudo bash deploy/install.sh
 ```
 
-El script instala python3-aiohttp, OpenSSL, curl e iproute2 si hacen falta. Copia el panel a `/opt/confitura`, guarda el certificado y el resumen del código en `/etc/confitura` y habilita `confitura.service`. El proceso usa la cuenta de sistema dedicada `confitura-panel`, sin inicio de sesión, para que D-Bus pueda identificarlo incluso en Raspberry Pi OS Lite. La cuenta de administración se guarda en `/var/lib/confitura/admin.sqlite` con un verificador scrypt. El script no ejecuta las etapas de Confiraspa ni modifica el cortafuegos.
+El script instala python3-aiohttp, OpenSSL, curl e iproute2 si hacen falta. Copia el panel a `/opt/confitura`, guarda el certificado y el resumen del código en `/etc/confitura` y habilita `confitura.service`. El panel usa la cuenta de sistema dedicada `confitura-panel`, sin inicio de sesión, para que D-Bus pueda identificarlo incluso en Raspberry Pi OS Lite. La cuenta de administración se guarda en `/var/lib/confitura/admin.sqlite` con un verificador scrypt. También instala `confitura-executor.service`, un proceso root separado que aplicará los cambios autorizados. En esta versión no admite ninguna operación que modifique el equipo. Solo root y el panel pueden usar su socket, `/run/confitura-executor.sock`. Guarda el historial en `/var/lib/confitura-executor`. Con `sudo confitura trabajos` se consulta por SSH. [Diseño y límites](ejecutor.md).
+
+El script no ejecuta las etapas de Confiraspa ni modifica el cortafuegos.
 
 ## Primer acceso
 
@@ -37,12 +39,12 @@ Para diagnosticar el arranque y consultar la huella desde SSH
 
 ```bash
 systemctl status confitura.service
-sudo journalctl -u confitura.service -n 50 --no-pager
+sudo journalctl -u confitura.service -u confitura-executor.service -n 50 --no-pager
 sudo openssl x509 -in /etc/confitura/cert.pem -noout -fingerprint -sha256
 ```
 
-Para detener el panel y desactivar el arranque automático conservando la cuenta
+Para detener Confitura y desactivar el arranque automático conservando la cuenta y el historial
 
 ```bash
-sudo systemctl disable --now confitura.service
+sudo systemctl disable --now confitura.service confitura-executor.service confitura-executor.socket
 ```
