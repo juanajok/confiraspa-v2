@@ -1,4 +1,4 @@
-"""Ejecutor con privilegios. Solo admite las operaciones de OPERATIONS.
+"""Ejecutor con privilegios. Solo admite las operaciones que declara main.
 
 Usa únicamente la biblioteca estándar. Diseño en docs/ejecutor.md.
 """
@@ -14,9 +14,9 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Callable, NamedTuple
 
-from .jobs import Jobs
+from .apply import Storage
+from .jobs import Failure, Jobs
 
 LIMIT = 16 * 1024
 TIMEOUT = 5
@@ -25,32 +25,6 @@ REQUEST_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 JOB_ID = re.compile(r"[0-9a-f]{16}")
 # El instalador de Confitura y el install.sh de Confiraspa toman estos mismos bloqueos.
 LOCKS = ("/run/lock/confitura_install.lock", "/run/lock/confiraspa_install.lock")
-
-
-class Operation(NamedTuple):
-    """Operación permitida.
-
-    parse(args) devuelve (parámetros, resumen) o lanza ValueError. El resumen se guarda
-    y se muestra: no puede contener secretos.
-    run(parámetros, step) aplica el cambio y lanza Failure si no lo consigue.
-    recover(job) resuelve un trabajo interrumpido y devuelve (state, error, recovery).
-    """
-    steps: tuple
-    parse: Callable
-    run: Callable
-    recover: Callable
-
-
-# La primera entrega no modifica el equipo. storage.apply llegará con la segunda.
-OPERATIONS = {}
-
-
-class Failure(Exception):
-    """Fallo previsto. error es un código fijo, nunca la salida de un comando."""
-
-    def __init__(self, error, recovery):
-        super().__init__(error)
-        self.error, self.recovery = error, recovery
 
 
 class Rejected(Exception):
@@ -68,10 +42,10 @@ def _log(event, error):
 
 
 class Executor:
-    def __init__(self, state, peers, operations=None, locks=LOCKS, timeout=TIMEOUT):
+    def __init__(self, state, peers, operations, locks=LOCKS, timeout=TIMEOUT):
         self.jobs = Jobs(Path(state) / "jobs.sqlite")
         self.peers = peers
-        self.operations = OPERATIONS if operations is None else operations
+        self.operations = operations
         self.locks = locks
         self.timeout = timeout
         self.admission = threading.Lock()
@@ -136,7 +110,7 @@ class Executor:
 
         try:
             try:
-                operation.run(params, step)
+                operation.run(params, step, job)
                 result = "succeeded", None, "not_needed"
             except Failure as error:
                 result = "failed", error.error, error.recovery
@@ -259,7 +233,10 @@ def main(operations=None):
     if os.environ.get("LISTEN_PID") != str(os.getpid()) or os.environ.get("LISTEN_FDS") != "1":
         raise SystemExit("El ejecutor se inicia con confitura-executor.socket")
     peers = {0: "terminal", pwd.getpwnam("confitura-panel").pw_uid: "panel"}
-    executor = Executor(os.environ["STATE_DIRECTORY"], peers, operations)
+    state = Path(os.environ["STATE_DIRECTORY"])
+    if operations is None:
+        operations = {"storage.apply": Storage(state).operation()}
+    executor = Executor(state, peers, operations)
     executor.recover()
     executor.serve(socket.socket(fileno=3))
 

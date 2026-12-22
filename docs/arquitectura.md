@@ -10,7 +10,7 @@ El propietario instala Raspberry Pi OS, ejecuta un comando por SSH y continúa e
 | [Panel local](../web/panel.html) | Consulta real por HTTPS con `panel.js` y los estilos de Horizonte | No carga la simulación. |
 | [Instalador](../deploy/install.sh) | Despliega la unidad de systemd y prepara el alta | Pendiente de validar en una Pi física. |
 | [API](../src/confitura/server.py) | aiohttp sirve los archivos del panel y la API autenticada | Cuenta única en SQLite, sesiones en memoria. Consulta los trabajos al ejecutor. |
-| [Ejecutor](../src/confitura/executor.py) | Proceso root separado que guarda el historial de trabajos y responde por un socket local | Ninguna operación modifica todavía el equipo. |
+| [Ejecutor](../src/confitura/executor.py) | Proceso root separado que aplica los montajes autorizados, guarda el historial y responde por un socket local | Solo modifica el bloque de Confitura en `fstab` y sus montajes. |
 | [src/confitura/](../src/confitura/system.py) | Lectura local de Linux y salida JSON por terminal | Solo consulta Linux, iproute2 y systemd. |
 | [forge/](../forge/catalog.json) | Catálogo y compilación del manifiesto v1 | F0 aplica nombre y zona horaria. Deja pendientes servicios, discos y copias. |
 | [spike/](../spike/README.md) | Experimento de API, socket Unix y trabajos en SQLite | Los procesos de prueba comparten usuario. Queda fuera del despliegue. |
@@ -59,7 +59,7 @@ Las franjas se leen de arriba abajo. La leyenda da el resultado por escrito. Las
 | Servicios | Confitura, SSH, Samba, Plex, Transmission, Sonarr y Radarr si están instalados. Se comprueba la unidad de systemd. La respuesta de la aplicación queda fuera de esta prueba. |
 | Mantenimiento | Temporizadores de APT para actualización de índices y paquetes. Las copias quedan para [#39](https://github.com/juanajok/confiraspa-v2/issues/39). |
 
-El panel solo lee. Una unidad inactiva se muestra como «Parado por ti» si figura en `/var/lib/confitura/stopped-services`, con un nombre de unidad completo por línea. Ese registro opcional expresa las paradas solicitadas y debe retirarse la entrada al reanudar el servicio. Hasta que exista el ejecutor, el administrador puede mantenerlo por SSH. Una parada sin registro se muestra como «Inactivo». Un fallo siempre prevalece. Si la consulta falla se muestra «Sin datos».
+La consulta de servicios solo lee. Una unidad inactiva se muestra como «Parado por ti» si figura en `/var/lib/confitura/stopped-services`, con un nombre de unidad completo por línea. Ese registro opcional expresa las paradas solicitadas y debe retirarse la entrada al reanudar el servicio. Mientras el ejecutor no gestione servicios, el administrador puede mantenerlo por SSH. Una parada sin registro se muestra como «Inactivo». Un fallo siempre prevalece. Si la consulta falla se muestra «Sin datos».
 
 El tráfico medio requiere dos lecturas del mismo índice y nombre con enlace y contadores crecientes o iguales. Una desconexión, un reinicio de contadores o una nueva sesión reinician la medición. La pestaña conserva hasta 60 lecturas correctas en memoria, unos 15 minutos al ritmo normal. Actualizar manualmente también añade una fila. Recargar, salir o caducar la sesión vacía el historial.
 
@@ -71,23 +71,26 @@ El [panel de lectura](instalacion.md) implementa los tres primeros pasos. La API
 
 - `lsblk` de util-linux devuelve capacidades en bytes, volúmenes anidados, puntos de montaje y uso disponible. El panel prioriza WWN y recurre al número de serie o al CID de la tarjeta SD. Las particiones muestran PARTUUID y UUID cuando están disponibles.
 - Un identificador duplicado o ausente se considera ambiguo. El navegador recuerda hasta 64 identificadores en la pestaña y señala las desconexiones al volver a consultar. Un cambio de nombre del dispositivo conserva la identidad. Una lectura ambigua impide confirmar nuevas desconexiones.
-- Se protegen los discos que contengan la raíz, incluso detrás de otras capas, comparando el número de dispositivo y el montaje de `/`. También se protege el disco de arranque montado en `/boot` o `/boot/firmware`, que puede ser distinto. Si la raíz no se puede localizar, todos se muestran protegidos. Esta marca es informativa. La API solo permite consultar y cualquier futuro ejecutor deberá repetir la identificación antes de escribir.
+- Se protegen los discos que contengan la raíz, incluso detrás de otras capas, comparando el número de dispositivo y el montaje de `/`. También se protege el disco de arranque montado en `/boot` o `/boot/firmware`, que puede ser distinto. Si la raíz no se puede localizar, todos se muestran protegidos. El ejecutor repite la identificación antes de escribir.
 - SMART usa las propiedades [ATA](https://storaged.org/doc/udisks2-api/latest/gdbus-org.freedesktop.UDisks2.Drive.Ata.html) y [NVMe](https://storaged.org/doc/udisks2-api/latest/gdbus-org.freedesktop.UDisks2.NVMe.Controller.html) de UDisks2 si ya está activo. «Datos disponibles» significa que existe una lectura previa. La salud del disco queda sin evaluar. La imagen Lite puede mostrar «Sin datos». El panel no inicia el servicio ni solicita pruebas físicas.
 
 ## Vista previa de montajes
 
-«Ver cambios» envía la selección a `POST /api/v1/storage/plan`, con sesión y las mismas protecciones que los demás POST. El cuerpo es `{"roles": {"library": {"uuid": "…", "disk": "…"}}}`. Las funciones son `library`, `downloads` y `backup`, con las rutas del [catálogo de Forge](../forge/catalog.json). La respuesta contiene `errors`, `mounts` y `changes`. **No escribe, monta ni formatea.** Aplicar los cambios depende del ejecutor de [#36](https://github.com/juanajok/confiraspa-v2/issues/36).
+«Ver cambios» envía la selección a `POST /api/v1/storage/plan`, con sesión y las mismas protecciones que los demás POST. El cuerpo es `{"roles": {"library": {"uuid": "…", "disk": "…"}}}`. Las funciones son `library`, `downloads` y `backup`, con las rutas del [catálogo de Forge](../forge/catalog.json). La respuesta contiene `errors`, `mounts`, `changes` y `plan_id`. **No escribe, monta ni formatea.**
 
 - La API vuelve a consultar los discos y exige que el UUID siga en el disco que se mostró al elegirlo.
-- Solo se asignan volúmenes ext4 con UUID único, fuera de discos protegidos y sin montar en otra ruta. El campo `unavailable` del inventario indica el motivo del rechazo. Cada función necesita su propio volumen.
+- Solo se asignan volúmenes ext4 con UUID único, fuera de discos protegidos y sin montar fuera de Confitura. El campo `unavailable` del inventario indica el motivo del rechazo. Cada función necesita su propio volumen.
 - Se rechazan los conflictos con líneas de `/etc/fstab` ajenas a Confitura y las rutas de destino que sean enlaces, tengan otro volumen montado o contengan archivos que quedarían ocultos.
 - La selección representa el estado completo de un bloque propio delimitado por `# BEGIN CONFITURA MOUNTS` y `# END CONFITURA MOUNTS`. Una función sin asignar retira su línea. El bloque de Confiraspa se trata como ajeno.
 - La respuesta solo incluye líneas de ese bloque, ya que el resto de `fstab` puede contener credenciales.
-- Las líneas usan `nofail` para arrancar aunque falte el disco, y `nosuid,nodev`. Con `nofail`, un servicio podría escribir en la SD si el disco no está. El ejecutor deberá impedirlo antes de habilitar los montajes.
+- Las líneas usan `nofail` para arrancar aunque falte el disco, y `nosuid,nodev`. Para que nada escriba en la SD si falta el disco, el ejecutor deja inmutables las carpetas de destino.
+- `GET /api/v1/storage` incluye en `assigned` la asignación guardada. El panel la muestra elegida, también si falta el disco, para no retirarla por descuido.
+
+«Aplicar cambios» envía la misma selección con su `plan_id` y un `request_id` a `POST /api/v1/storage/apply`. El ejecutor recalcula el plan, sustituye `fstab`, monta, verifica y deshace el cambio si algo falla. [Pasos y recuperación](ejecutor.md#aplicar-los-montajes).
 
 ## Trabajos
 
-`GET /api/v1/jobs` devuelve los 50 últimos trabajos y `GET /api/v1/jobs/{id}` uno de ellos, con sesión. Responden 503 si el ejecutor no está disponible, sin afectar al resto del panel. Horizonte aún no los muestra, porque ninguna operación crea trabajos.
+`GET /api/v1/jobs` devuelve los 50 últimos trabajos y `GET /api/v1/jobs/{id}` uno de ellos, con sesión. Responden 503 si el ejecutor no está disponible, sin afectar al resto del panel. Horizonte sigue el cambio en marcha y muestra el resultado del último.
 
 ## Condiciones para conectar las piezas
 

@@ -1,16 +1,39 @@
-"""Historial de trabajos del ejecutor. Nunca guarda argumentos ni salidas de comandos."""
+"""Operaciones e historial de trabajos. Nunca guarda argumentos ni salidas de comandos."""
 
 import json
 import secrets
 import sqlite3
 import time
 from contextlib import closing
+from typing import Callable, NamedTuple
 
 KEEP = 200
 LISTED = 50
 FIELDS = ("id", "request_id", "operation", "origin", "state", "step", "error", "recovery",
           "summary", "created_at", "finished_at")
 SELECT = "SELECT " + ", ".join(FIELDS) + " FROM jobs "
+
+
+class Operation(NamedTuple):
+    """Operación permitida.
+
+    parse(args) devuelve (parámetros, resumen) o lanza ValueError. El resumen se guarda
+    y se muestra: no puede contener secretos.
+    run(parámetros, step, id) aplica el cambio y lanza Failure si no lo consigue.
+    recover(job) resuelve un trabajo interrumpido y devuelve (state, error, recovery).
+    """
+    steps: tuple
+    parse: Callable
+    run: Callable
+    recover: Callable
+
+
+class Failure(Exception):
+    """Fallo previsto. error es un código fijo, nunca la salida de un comando."""
+
+    def __init__(self, error, recovery="not_needed"):
+        super().__init__(error)
+        self.error, self.recovery = error, recovery
 
 
 def _job(row):

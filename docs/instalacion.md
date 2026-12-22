@@ -18,7 +18,7 @@ La simulación no comprueba el hardware, la red ni los permisos. Para instalar e
 sudo bash deploy/install.sh
 ```
 
-El script instala python3-aiohttp, OpenSSL, curl e iproute2 si hacen falta. Copia el panel a `/opt/confitura`, guarda el certificado y el resumen del código en `/etc/confitura` y habilita `confitura.service`. El panel usa la cuenta de sistema dedicada `confitura-panel`, sin inicio de sesión, para que D-Bus pueda identificarlo incluso en Raspberry Pi OS Lite. La cuenta de administración se guarda en `/var/lib/confitura/admin.sqlite` con un verificador scrypt. También instala `confitura-executor.service`, un proceso root separado que aplicará los cambios autorizados. En esta versión no admite ninguna operación que modifique el equipo. Solo root y el panel pueden usar su socket, `/run/confitura-executor.sock`. Guarda el historial en `/var/lib/confitura-executor`. Con `sudo confitura trabajos` se consulta por SSH. [Diseño y límites](ejecutor.md).
+El script instala python3-aiohttp, OpenSSL, curl e iproute2 si hacen falta. Copia el panel a `/opt/confitura`, guarda el certificado y el resumen del código en `/etc/confitura` y habilita `confitura.service`. El panel usa la cuenta de sistema dedicada `confitura-panel`, sin inicio de sesión, para que D-Bus pueda identificarlo incluso en Raspberry Pi OS Lite. La cuenta de administración se guarda en `/var/lib/confitura/admin.sqlite` con un verificador scrypt. También instala `confitura-executor.service`, un proceso root separado que aplica los cambios autorizados. En esta versión solo gestiona los montajes de Biblioteca, Descargas y Copias. Solo root y el panel pueden usar su socket, `/run/confitura-executor.sock`. Guarda el historial en `/var/lib/confitura-executor`. Con `sudo confitura trabajos` se consulta por SSH. [Diseño y límites](ejecutor.md).
 
 El script no ejecuta las etapas de Confiraspa ni modifica el cortafuegos.
 
@@ -28,6 +28,26 @@ El script no ejecuta las etapas de Confiraspa ni modifica el cortafuegos.
 2. El certificado es autofirmado. Inspecciona sus detalles en el navegador y coteja la huella SHA-256 completa con la terminal antes de aceptar la excepción. Si no coincide, no introduzcas datos.
 3. Introduce el código temporal y elige una contraseña de 12 a 256 caracteres. Si el código caduca antes del alta, repite el instalador. Cada ejecución invalida el código anterior. La cuenta existente no se sustituye. Guarda la contraseña, ya que todavía no existe un flujo de recuperación.
 4. Comprueba el nombre del equipo, el tiempo encendido, la memoria y el disco. Espera una segunda lectura para ver el tráfico y revisa las [franjas del sol](arquitectura.md#el-sol-de-horizonte). Prueba «Salir» y vuelve a entrar. Las sesiones duran hasta 12 horas y se pierden al reiniciar el servicio.
+
+## Asignar los discos
+
+Haz antes una copia de los datos importantes. Esta función se ha probado en QEMU y todavía no en una placa física.
+
+1. En «Almacenamiento», pulsa «Consultar discos». Solo se pueden elegir volúmenes ext4 que no estén montados por otra vía.
+2. Elige un volumen para cada función y pulsa «Ver cambios».
+3. Revisa las líneas de `/etc/fstab` y pulsa «Aplicar cambios». Si algo falla, se recupera el estado anterior.
+
+Por SSH, el mismo cambio se hace con el UUID del volumen
+
+```bash
+sudo confitura montajes
+sudo confitura montajes --biblioteca UUID
+sudo confitura montajes --quitar biblioteca
+```
+
+Retirar una función desmonta el disco sin borrar nada. Su carpeta en `/media` queda vacía y bloqueada para que ningún programa llene la SD. Para borrarla, ejecuta antes `sudo chattr -i` sobre ella.
+
+Si un trabajo pide revisión manual, la copia de `fstab` está en `/var/lib/confitura-executor/storage`, con el identificador que muestra `sudo confitura trabajos`.
 
 ## Mantenimiento y límites
 
@@ -43,7 +63,7 @@ sudo journalctl -u confitura.service -u confitura-executor.service -n 50 --no-pa
 sudo openssl x509 -in /etc/confitura/cert.pem -noout -fingerprint -sha256
 ```
 
-Para detener Confitura y desactivar el arranque automático conservando la cuenta y el historial
+Detener Confitura conserva los montajes, que dependen de `fstab`. Para detenerla y desactivar el arranque automático conservando la cuenta y el historial
 
 ```bash
 sudo systemctl disable --now confitura.service confitura-executor.service confitura-executor.socket

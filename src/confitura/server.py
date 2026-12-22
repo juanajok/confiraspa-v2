@@ -1,4 +1,4 @@
-"""Panel local de lectura. Solo el alta escribe estado persistente."""
+"""Panel local sin privilegios. Los cambios del equipo se piden al ejecutor."""
 
 import asyncio
 import hashlib
@@ -16,7 +16,7 @@ from pathlib import Path
 from aiohttp import web
 
 from .client import SOCKET, call
-from .mounts import annotate, parse_roles, plan
+from .mounts import annotate, assigned, parse_roles, plan
 from .storage import inventory
 from .system import snapshot
 
@@ -139,7 +139,8 @@ def create_app(state, assets, pairing, executor=SOCKET):
         if not authenticated(request):
             raise web.HTTPUnauthorized()
         disks = await asyncio.to_thread(inventory)
-        return web.json_response({"disks": disks and annotate(disks)})
+        return web.json_response({"disks": disks and annotate(disks),
+                                  "assigned": await asyncio.to_thread(assigned, disks or [])})
 
     async def storage_plan(request):
         if not authenticated(request):
@@ -150,6 +151,24 @@ def create_app(state, assets, pairing, executor=SOCKET):
             raise web.HTTPBadRequest()
         # Se vuelve a leer: la selección puede proceder de una consulta antigua.
         return web.json_response(await asyncio.to_thread(lambda: plan(roles, inventory())))
+
+    async def storage_apply(request):
+        if not authenticated(request):
+            raise web.HTTPUnauthorized()
+        try:
+            data = await request.json()
+        except (ValueError, LookupError, RecursionError):
+            raise web.HTTPBadRequest()
+        if not isinstance(data, dict) or set(data) != {"roles", "plan_id", "request_id"}:
+            raise web.HTTPBadRequest()
+        request_id = data.pop("request_id")
+        try:
+            answer = await asyncio.to_thread(call, "storage.apply", data, request_id, path=executor)
+        except (OSError, ValueError):
+            raise web.HTTPServiceUnavailable()
+        # El ejecutor valida la petición. El panel solo traduce su respuesta.
+        status = {None: 202, "invalid": 400, "busy": 409, "conflict": 409}.get(answer.get("error"), 503)
+        return web.json_response(answer, status=status)
 
     async def jobs(request):
         if not authenticated(request):
@@ -183,6 +202,7 @@ def create_app(state, assets, pairing, executor=SOCKET):
     app.router.add_get("/api/v1/system", system)
     app.router.add_get("/api/v1/storage", storage)
     app.router.add_post("/api/v1/storage/plan", storage_plan)
+    app.router.add_post("/api/v1/storage/apply", storage_apply)
     app.router.add_get("/api/v1/jobs", jobs)
     app.router.add_get("/api/v1/jobs/{job:[0-9a-f]{16}}", jobs)
     return app

@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from confitura.mounts import BEGIN, END, ROLES, annotate, parse_roles, plan
+from confitura.mounts import BEGIN, END, ROLES, annotate, assigned, parse_roles, plan
 
 ONE = "11111111-1111-4111-8111-111111111111"
 TWO = "22222222-2222-4222-8222-222222222222"
@@ -77,8 +77,9 @@ class MountTests(unittest.TestCase):
 
     def test_one_volume_per_role(self):
         self.assertProblem("distinto", library=choose(ONE, "sda"), backup=choose(ONE, "sda"))
-        self.disks[0]["volumes"][0]["mounts"] = ["/media/Backup"]
-        self.assertProblem("otra función", library=choose(ONE, "sda"))
+        for path in ("/media/Backup", "/media/Biblioteca"):
+            self.disks[0]["volumes"][0]["mounts"] = [path]
+            self.assertProblem("sin Confitura", library=choose(ONE, "sda"))
 
     def test_fstab_conflicts(self):
         for source in ("UUID=" + ONE, f'UUID="{ONE}"', "/dev/disk/by-uuid/" + ONE, "/dev/sda1",
@@ -100,13 +101,37 @@ class MountTests(unittest.TestCase):
         self.assertFalse(result["mounts"][0]["create"])
         (target / "datos").touch()
         self.assertProblem("ocultos", library=choose(ONE, "sda"))
+        (target / "datos").unlink()
+        line = self.plan(library=choose(ONE, "sda"))["changes"][0][2:]
+        before = self.fstab.read_text()
+        self.fstab.write_text(before + "\n".join([BEGIN, line, END, ""]))
         self.disks[0]["volumes"][0]["mounts"] = ["/media/Biblioteca"]
-        self.assertEqual(self.plan(library=choose(ONE, "sda"))["errors"], [])
+        (target / "datos").touch()
+        result = self.plan(library=choose(ONE, "sda"))
+        self.assertEqual((result["errors"], result["changes"]), ([], []))
+        self.assertTrue(result["mounts"][0]["mounted"])
+        self.assertEqual(len(self.plan(library=choose(TWO, "sdb"))["changes"]), 2)
+        self.fstab.write_text(before)
         self.disks[0]["volumes"][0]["mounts"] = []
         (target / "datos").unlink()
         target.rmdir()
         target.symlink_to(self.base)
         self.assertProblem("simbólico", library=choose(ONE, "sda"))
+
+    def test_foreign_lines_in_block(self):
+        for line in ("/dev/x /mnt/x ext4 defaults 0 2", "# nota", f"UUID={ONE} /media/Biblioteca ext4 x 0 2\n" * 2):
+            self.fstab.write_text("\n".join([BEGIN, line, END, ""]))
+            self.assertProblem("ajenas", backup=choose(TWO, "sdb"))
+            self.assertEqual(assigned(self.disks, self.fstab), {})
+        self.fstab.write_text(f"{BEGIN}\nUUID={ONE} /media/Biblioteca ext4 x 0 2\n{END}\n")
+        self.assertEqual(assigned(self.disks[1:], self.fstab), {"library": {"uuid": ONE, "disk": None}})
+
+    def test_plan_id(self):
+        first = self.plan(library=choose(ONE, "sda"))["plan_id"]
+        self.assertEqual(first, self.plan(library=choose(ONE, "sda"))["plan_id"])
+        self.disks[0]["volumes"][0]["name"] = "sdc1"
+        self.assertNotEqual(first, self.plan(library=choose(ONE, "sda"))["plan_id"])
+        self.assertIsNone(self.plan(library=choose(ONE, "sdb"))["plan_id"])
 
     def test_request(self):
         good = {"roles": {"library": choose(ONE, "sda")}}

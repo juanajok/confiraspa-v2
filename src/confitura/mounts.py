@@ -1,5 +1,7 @@
-"""Vista previa de montajes persistentes. Nunca escribe ni monta."""
+"""Cálculo de los montajes persistentes. Nunca escribe ni monta."""
 
+import hashlib
+import json
 import os
 import re
 from collections import Counter
@@ -57,7 +59,7 @@ def _split(text):
     managed, other = [], []
     inside = False
     blocks = 0
-    for line in text.splitlines():
+    for line in text.split("\n"):
         if line == BEGIN:
             if inside or blocks:
                 raise ValueError
@@ -91,10 +93,52 @@ def _sources(volume):
     return names
 
 
-def _target_problem(path, mounted):
+def read(fstab):
+    """Conserva los finales de línea para que el resto del archivo no cambie."""
+    return fstab.read_bytes().decode()
+
+
+def _managed(lines):
+    """Líneas propias por ruta. ValueError si el bloque contiene algo ajeno."""
+    found = {}
+    for line in filter(None, lines):
+        entry = next(_entries([line]), None)
+        if (not entry or entry[1] not in ROLES.values() or entry[1] in found
+                or not UUID.fullmatch(entry[0][5:]) or not entry[0].startswith("UUID=")):
+            raise ValueError
+        found[entry[1]] = line
+    return found
+
+
+def _uuid(line):
+    return next(_entries([line]))[0][5:] if line else None
+
+
+def render(text, lines):
+    """Sustituye el bloque propio y deja igual el resto de fstab."""
+    block = [BEGIN, *lines, END] if lines else []
+    parts = text.split("\n")
+    if BEGIN in parts:
+        first, last = parts.index(BEGIN), parts.index(END)
+        return "\n".join(parts[:first] + block + parts[last + 1:])
+    if not block:
+        return text
+    return text + ("\n" if text and not text.endswith("\n") else "") + "\n".join(block) + "\n"
+
+
+def assigned(disks, fstab=Path("/etc/fstab")):
+    """Asignación guardada en fstab. disk vale None si el volumen no está conectado."""
+    try:
+        managed = _managed(_split(read(fstab))[0])
+    except (OSError, ValueError):
+        return {}
+    where = {v["uuid"]: d["id"] for d in disks for v in d["volumes"]}
+    return {role: {"uuid": _uuid(managed[path]), "disk": where.get(_uuid(managed[path]))}
+            for role, path in ROLES.items() if path in managed}
+
+
+def _target_problem(path):
     """Montar encima de datos los ocultaría sin borrarlos."""
-    if mounted:
-        return None
     try:
         if path.is_symlink():
             return "es un enlace simbólico"
@@ -110,19 +154,36 @@ def _target_problem(path, mounted):
         return "no se puede comprobar"
 
 
+def _failed(*errors):
+    return {"errors": list(errors), "mounts": [], "changes": [], "plan_id": None}
+
+
 def plan(roles, disks, fstab=Path("/etc/fstab"), base=Path("/")):
     """Calcula el bloque de fstab para la selección completa, sin aplicarlo."""
+    try:
+        text = read(fstab)
+    except (OSError, ValueError):
+        return _failed("No se puede leer o interpretar /etc/fstab.")
+    return prepare(roles, disks, text, base)[0]
+
+
+def prepare(roles, disks, text, base=Path("/")):
+    """Devuelve la vista previa y las líneas propias, por ruta, de antes y de después."""
     errors, mounts = [], []
     if disks is None:
-        return {"errors": ["No se han podido consultar los discos."], "mounts": [], "changes": []}
+        return _failed("No se han podido consultar los discos."), {}, {}
     try:
-        managed, other = _split(fstab.read_text())
-    except (OSError, ValueError):
-        return {"errors": ["No se puede leer o interpretar /etc/fstab."], "mounts": [], "changes": []}
+        block, other = _split(text)
+    except ValueError:
+        return _failed("No se puede leer o interpretar /etc/fstab."), {}, {}
+    try:
+        managed = _managed(block)
+    except ValueError:
+        return _failed("El bloque de Confitura en /etc/fstab contiene líneas ajenas."), {}, {}
     entries = list(_entries(other))
     volumes = {v["uuid"]: (d, v) for d in annotate(disks) for v in d["volumes"] if v["uuid"]}
     repeated = Counter(choice["uuid"] for choice in roles.values())
-    lines = []
+    lines = {}
     for role, target in ROLES.items():
         if role not in roles:
             continue
@@ -136,24 +197,30 @@ def plan(roles, disks, fstab=Path("/etc/fstab"), base=Path("/")):
             continue
         if repeated[choice["uuid"]] > 1:
             errors.append(f"{name}: cada función necesita un volumen distinto.")
-        if set(volume["mounts"]) - {target}:
-            errors.append(f"{name}: el volumen está montado para otra función.")
+        if any(_uuid(managed.get(path)) != volume["uuid"] for path in volume["mounts"]):
+            errors.append(f"{name}: el volumen está montado sin Confitura. Desmóntalo antes de asignarlo.")
         if any(source in _sources(volume) for source, _ in entries):
             errors.append(f"{name}: /etc/fstab ya monta este volumen fuera de Confitura.")
         if any(path == target for _, path in entries):
             errors.append(f"{name}: /etc/fstab ya usa {target} fuera de Confitura.")
         path = base / target[1:]
-        problem = _target_problem(path, target in volume["mounts"])
+        # Si lo montó Confitura, el ejecutor revisa la carpeta después de desmontar.
+        current = volumes.get(_uuid(managed.get(target)), (None, {"mounts": []}))[1]
+        problem = None if target in current["mounts"] else _target_problem(path)
         if problem:
             errors.append(f"{name}: {target} {problem}.")
             continue
-        lines.append(f"UUID={volume['uuid']} {target} ext4 {OPTIONS} 0 2")
+        lines[target] = f"UUID={volume['uuid']} {target} ext4 {OPTIONS} 0 2"
         mounts.append({"role": role, "path": target, "uuid": volume["uuid"], "disk": disk["id"],
-                       "device": volume["name"], "create": not path.exists()})
+                       "device": volume["name"], "create": not path.exists(),
+                       "mounted": target in volume["mounts"]})
     if errors:
-        return {"errors": errors, "mounts": [], "changes": []}
+        return _failed(*errors), {}, {}
     # SECURITY: solo salen líneas del bloque propio. El resto de fstab puede
     # contener credenciales de recursos de red.
-    changes = ["- " + line for line in managed if line not in lines]
-    changes += ["+ " + line for line in lines if line not in managed]
-    return {"errors": [], "mounts": mounts, "changes": changes}
+    changes = ["- " + line for path, line in managed.items() if line != lines.get(path)]
+    changes += ["+ " + line for path, line in lines.items() if line != managed.get(path)]
+    # El ejecutor repite el cálculo. Otro resultado da otro identificador y no se aplica.
+    content = json.dumps([roles, mounts, changes], sort_keys=True).encode()
+    return ({"errors": [], "mounts": mounts, "changes": changes,
+             "plan_id": hashlib.sha256(content).hexdigest()}, managed, lines)

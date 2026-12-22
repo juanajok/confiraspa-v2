@@ -72,7 +72,7 @@ def probe(mode):
 
 
 def check_sandbox():
-    """Usa operaciones de prueba con los permisos previstos para aplicar montajes."""
+    """Usa operaciones de prueba con los permisos de la unidad instalada."""
     units = Path("/run/systemd/system")
     script = Path("/run/lab-probe.py")
     script.write_text(Path("/lab/probe.py").read_text())
@@ -80,9 +80,7 @@ def check_sandbox():
         "[Mount]\nWhat=tmpfs\nWhere=/media/Prueba\nType=tmpfs\nOptions=nosuid,nodev\n")
     drop = units / (EXECUTOR + ".d") / "lab.conf"
     drop.parent.mkdir()
-    drop.write_text("[Service]\nExecStart=\nExecStart=/usr/bin/python3 -BsE /run/lab-probe.py\n"
-                    "ReadWritePaths=/etc /media\n"
-                    "CapabilityBoundingSet=CAP_LINUX_IMMUTABLE CAP_DAC_READ_SEARCH\n")
+    drop.write_text("[Service]\nExecStart=\nExecStart=/usr/bin/python3 -BsE /run/lab-probe.py\n")
     subprocess.run(["systemctl", "daemon-reload"], check=True)
     subprocess.run(["systemctl", "restart", EXECUTOR], check=True)
     folder = Path("/media/Prueba")
@@ -115,6 +113,139 @@ def check_sandbox():
     print("LAB_SANDBOX immutable etc mount interrupted")
 
 
+LIBRARY = Path("/media/Biblioteca")
+RUN_UNITS = Path("/run/systemd/system")
+OVERRIDE = RUN_UNITS / "media-Biblioteca.mount.d" / "lab.conf"
+
+
+def request_change(roles):
+    result = json.loads(call("/api/v1/storage/plan", {"roles": roles}))
+    assert not result["errors"], result
+    body = {"roles": roles, "plan_id": result["plan_id"], "request_id": str(uuid.uuid4())}
+    return json.loads(call("/api/v1/storage/apply", body, 202))["job"]["id"]
+
+
+def follow(job, step=None):
+    """Espera al final del trabajo o a que llegue a un paso."""
+    for _ in range(600):
+        try:
+            current = json.loads(call("/api/v1/jobs/" + job))["job"]
+        except AssertionError:  # 503 mientras systemd reinicia el ejecutor.
+            time.sleep(1)
+            continue
+        if current["state"] != "running" or step and current["step"] == step:
+            return current
+        time.sleep(0.2)
+    raise AssertionError(current)
+
+
+def outcome(job):
+    return job["state"], job["error"], job["recovery"]
+
+
+def override(text=None):
+    """Altera el montaje solo en memoria, para provocar fallos y esperas."""
+    if text:
+        OVERRIDE.parent.mkdir(exist_ok=True)
+        OVERRIDE.write_text(text)
+    else:
+        OVERRIDE.unlink()
+    subprocess.run(["systemctl", "daemon-reload"], check=True)
+
+
+def slow_mount():
+    (RUN_UNITS / "lab-slow.service").write_text(
+        "[Unit]\nDefaultDependencies=no\n[Service]\nType=oneshot\nExecStart=/bin/sleep 20\n")
+    override("[Unit]\nRequires=lab-slow.service\nAfter=lab-slow.service\n")
+
+
+def assert_protected():
+    assert not os.path.ismount(LIBRARY)
+    try:
+        (LIBRARY / "en-la-sd").touch()
+        raise AssertionError("La carpeta admite archivos sin el disco")
+    except PermissionError:
+        pass
+
+
+def check_apply(roles):
+    fstab = Path("/etc/fstab")
+    before = fstab.read_text()
+    job = follow(request_change(roles))
+    assert outcome(job) == ("succeeded", None, "not_needed"), job
+    assert os.path.ismount(LIBRARY) and fstab.read_text().startswith(before)
+    flags = os.statvfs(LIBRARY).f_flag
+    assert flags & os.ST_NOSUID and flags & os.ST_NODEV
+    applied = fstab.read_text()
+    print("LAB_APPLY mounted")
+    with open(LIBRARY / "dato", "w") as stream:
+        job = follow(request_change({}))
+        assert outcome(job) == ("failed", "disk_busy", "restored"), job
+        assert os.path.ismount(LIBRARY) and fstab.read_text() == applied
+        stream.write("dato")
+    print("LAB_APPLY busy disk restored")
+    job = follow(request_change({}))
+    assert outcome(job) == ("succeeded", None, "not_needed"), job
+    assert fstab.read_text() == before
+    assert_protected()
+    print("LAB_APPLY removed and protected")
+    override("[Mount]\nOptions=opcion-inexistente\n")
+    job = follow(request_change(roles))
+    assert outcome(job) == ("failed", "mount_failed", "restored"), job
+    assert fstab.read_text() == before
+    assert_protected()
+    print("LAB_APPLY mount failure restored")
+    slow_mount()
+    job = request_change(roles)
+    assert follow(job, "mount")["step"] == "mount"
+    subprocess.run(["systemctl", "kill", "--signal=KILL", EXECUTOR], check=True)
+    job = follow(job)
+    assert outcome(job) == ("succeeded", None, "not_needed"), job
+    assert fstab.read_text() == applied and (LIBRARY / "dato").read_text() == "dato"
+    override()
+    print("LAB_APPLY killed and completed")
+
+
+def cut_power(roles):
+    """Deja un cambio a medias y corta la máquina sin sincronizar los discos."""
+    job = follow(request_change({}))
+    assert outcome(job) == ("succeeded", None, "not_needed"), job
+    slow_mount()
+    assert follow(request_change(roles), "mount")["step"] == "mount"
+    print("LAB_CUT", flush=True)
+    time.sleep(2)
+    Path("/proc/sys/kernel/sysrq").write_text("1")
+    Path("/proc/sysrq-trigger").write_text("b")
+    time.sleep(60)
+
+
+def check_after_cut(roles):
+    job = json.loads(call("/api/v1/jobs"))["jobs"][0]
+    job = follow(job["id"])
+    assert outcome(job) == ("succeeded", None, "not_needed"), job
+    assert (LIBRARY / "dato").read_text() == "dato"
+    print("LAB_APPLY power cut completed")
+    # Desconecta el disco. La carpeta de la SD debe seguir protegida.
+    device = Path("/sys/block/" + extra["name"] + "/device").resolve().name
+    driver = Path("/sys/bus/virtio/drivers/virtio_blk")
+    (driver / "unbind").write_text(device)
+    for _ in range(60):
+        if not os.path.ismount(LIBRARY):
+            break
+        time.sleep(1)
+    assert_protected()
+    data = json.loads(call("/api/v1/storage"))
+    assert data["assigned"]["library"]["disk"] is None, data
+    print("LAB_APPLY missing disk protected")
+    (driver / "bind").write_text(device)
+    subprocess.run(["udevadm", "settle"], check=True)
+    if not os.path.ismount(LIBRARY):
+        job = follow(request_change(roles))
+        assert outcome(job) == ("succeeded", None, "not_needed"), job
+    assert os.path.ismount(LIBRARY)
+    print("LAB_APPLY reconnected")
+
+
 for attempt in range(60):
     try:
         assert b"panel.js" in call("/")
@@ -130,6 +261,7 @@ call("/api/v1/system", expected=401)
 call("/api/v1/storage", expected=401)
 call("/api/v1/storage/plan", {"roles": {}}, 401)
 call("/api/v1/jobs", expected=401)
+call("/api/v1/storage/apply", {"roles": {}}, 401)
 if stage != "repeat":
     # El arranque de ensayo omite el disparo inicial de udev, que publica los UUID.
     subprocess.run(["udevadm", "trigger", "--subsystem-match=block", "--action=add"], check=True)
@@ -154,8 +286,8 @@ if stage == "setup":
     check_sandbox()
 # El panel lee el historial con su propia identidad y este sobrevive a la reinstalación y al reinicio.
 jobs = json.loads(call("/api/v1/jobs"))["jobs"]
-assert [job["state"] for job in jobs] == ["failed", "succeeded", "succeeded"], jobs
-assert all(job["origin"] == "terminal" for job in jobs)
+assert [job["state"] for job in jobs[-3:]] == ["failed", "succeeded", "succeeded"], jobs
+assert all(job["origin"] == "terminal" for job in jobs[-3:])
 assert json.loads(call("/api/v1/jobs/" + jobs[0]["id"]))["job"] == jobs[0]
 assert answer("lab.probe", {"mode": "mount"}, str(uuid.uuid4())) == {"error": "unknown_operation"}
 assert jobs[0]["id"] in subprocess.check_output(["/usr/local/bin/confitura", "trabajos"], text=True)
@@ -164,7 +296,6 @@ data = json.loads(call("/api/v1/system"))
 disks = json.loads(call("/api/v1/storage"))["disks"]
 assert disks and any(d["system"] and d["protected"] for d in disks), disks
 print("LAB_STORAGE", [(d["name"], d["transport"], d["system"]) for d in disks])
-before = Path("/etc/fstab").read_text()
 system = next(d for d in disks if d["system"])
 root = next(v for v in system["volumes"] if "/" in v["mounts"])
 assert root["unavailable"], root
@@ -175,22 +306,19 @@ extra = next((d for d in disks if d["id"] == "serial:lab-data"), None)
 if extra:
     volume, = extra["volumes"]
     assert volume["unavailable"] is None, extra
-    choice = {"uuid": volume["uuid"], "disk": extra["id"]}
-    result = json.loads(call("/api/v1/storage/plan", {"roles": {"library": choice}}))
-    assert not result["errors"] and len(result["changes"]) == 1, result
-    # Comprueba que mount acepta la línea propuesta. fstab real no cambia.
-    tab = Path("/run/lab-fstab")
-    tab.write_text(result["changes"][0][2:] + "\n")
-    os.makedirs("/media/Biblioteca", exist_ok=True)
-    os.chmod("/media/Biblioteca", 0o755)  # El panel debe poder comprobar que está vacía.
-    subprocess.run(["mount", "-T", str(tab), "/media/Biblioteca"], check=True)
-    mounted = json.loads(call("/api/v1/storage/plan", {"roles": {"library": choice}}))
-    subprocess.run(["umount", "/media/Biblioteca"], check=True)
-    assert not mounted["errors"], mounted
-    print("LAB_PLAN", result["changes"][0])
+    choice = {"library": {"uuid": volume["uuid"], "disk": extra["id"]}}
+    if stage == "setup":
+        check_apply(choice)
+    elif stage == "cut":
+        cut_power(choice)
+    elif stage == "reboot":
+        check_after_cut(choice)
+    # La asignación y el montaje sobreviven a la reinstalación y al corte.
+    assigned = json.loads(call("/api/v1/storage"))["assigned"]
+    assert assigned == choice and os.path.ismount(LIBRARY), assigned
+    assert volume["uuid"] in subprocess.check_output(["/usr/local/bin/confitura", "montajes"], text=True)
 else:
-    print("LAB_PLAN skipped (no data disk)")
-assert Path("/etc/fstab").read_text() == before
+    print("LAB_APPLY skipped (no data disk)")
 assert data["memory"]["total_bytes"] > 0 and data["root_disk"]["total_bytes"] > 0
 assert data["uptime_seconds"] >= 0
 assert data["model"].startswith("Raspberry Pi")

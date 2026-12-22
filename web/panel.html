@@ -107,13 +107,13 @@
     </div>
     <section class="almacen">
       <h2>Almacenamiento</h2>
-      <p>Consulta de solo lectura. SMART indica si hay datos disponibles sobre el disco.</p>
+      <p>Consultar los discos no modifica nada. SMART indica si hay datos disponibles sobre el disco.</p>
       <button class="btn sec" id="consultarDiscos">Consultar discos</button>
       <p role="status" id="lecturaDiscos"></p>
       <div id="discos" class="fichas"></div>
       <form id="funciones" hidden>
         <h3>Funciones de los discos</h3>
-        <p>Elige un volumen para cada función y revisa el resultado. Esta versión solo muestra la vista previa. No monta, formatea ni guarda nada.</p>
+        <p>Elige un volumen para cada función y revisa los cambios antes de aplicarlos. Nada se formatea ni se borra.</p>
         <div class="campos">
           <div class="campo"><label for="library">Biblioteca</label><select id="library"></select></div>
           <div class="campo"><label for="downloads">Descargas</label><select id="downloads"></select></div>
@@ -123,6 +123,8 @@
         <button class="btn sec" id="previsualizar">Ver cambios</button>
         <p role="status" id="resumenPlan"></p>
         <pre id="cambios" tabindex="0" aria-label="Cambios en fstab" hidden></pre>
+        <button class="btn pri" type="button" id="aplicar" hidden>Aplicar cambios</button>
+        <p role="status" id="trabajo"></p>
       </form>
     </section>
     <details>

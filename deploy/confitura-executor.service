@@ -4,7 +4,8 @@ Requires=confitura-executor.socket
 After=confitura-executor.socket
 
 [Service]
-# SECURITY: es root, sin capacidades. Solo escribe en su estado y en los bloqueos.
+# SECURITY: es root sin CAP_SYS_ADMIN. Pide a systemd que monte. Escribe en /etc
+# para sustituir fstab, en /media para crear y proteger las carpetas y en su estado.
 # Arranca con el equipo para resolver los trabajos interrumpidos.
 WorkingDirectory=/opt/confitura
 ExecStart=/usr/bin/python3 -BsE -m confitura.executor
@@ -13,10 +14,10 @@ StateDirectoryMode=0700
 Restart=on-failure
 UMask=0077
 TasksMax=64
-CapabilityBoundingSet=
+CapabilityBoundingSet=CAP_LINUX_IMMUTABLE CAP_DAC_READ_SEARCH
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/run/lock
+ReadWritePaths=/run/lock /etc /media
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
