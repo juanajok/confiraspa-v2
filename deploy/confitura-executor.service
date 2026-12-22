@@ -1,0 +1,35 @@
+[Unit]
+Description=Ejecutor de Confitura
+Requires=confitura-executor.socket
+After=confitura-executor.socket
+
+[Service]
+# SECURITY: es root, sin capacidades. Solo escribe en su estado y en los bloqueos.
+# Arranca con el equipo para resolver los trabajos interrumpidos.
+WorkingDirectory=/opt/confitura
+ExecStart=/usr/bin/python3 -BsE -m confitura.executor
+StateDirectory=confitura-executor
+StateDirectoryMode=0700
+Restart=on-failure
+UMask=0077
+TasksMax=64
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run/lock
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

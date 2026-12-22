@@ -1,0 +1,3 @@
+#!/bin/sh
+# Terminal de Confitura
+cd /opt/confitura && exec /usr/bin/python3 -BsE -m confitura "$@"

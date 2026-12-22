@@ -9,7 +9,8 @@ El propietario instala Raspberry Pi OS, ejecuta un comando por SSH y continúa e
 | [web/](../web/index.html) | Horizonte en HTML y CSS, simulación en `demo.js` | Funciona desde un archivo local. Carece de acceso al equipo. |
 | [Panel local](../web/panel.html) | Consulta real por HTTPS con `panel.js` y los estilos de Horizonte | No carga la simulación. |
 | [Instalador](../deploy/install.sh) | Despliega la unidad de systemd y prepara el alta | Pendiente de validar en una Pi física. |
-| [API](../src/confitura/server.py) | aiohttp sirve los archivos del panel y la API autenticada | Cuenta única en SQLite, sesiones en memoria. Sin ejecutor. |
+| [API](../src/confitura/server.py) | aiohttp sirve los archivos del panel y la API autenticada | Cuenta única en SQLite, sesiones en memoria. Consulta los trabajos al ejecutor. |
+| [Ejecutor](../src/confitura/executor.py) | Proceso root separado que guarda el historial de trabajos y responde por un socket local | Ninguna operación modifica todavía el equipo. |
 | [src/confitura/](../src/confitura/system.py) | Lectura local de Linux y salida JSON por terminal | Solo consulta Linux, iproute2 y systemd. |
 | [forge/](../forge/catalog.json) | Catálogo y compilación del manifiesto v1 | F0 aplica nombre y zona horaria. Deja pendientes servicios, discos y copias. |
 | [spike/](../spike/README.md) | Experimento de API, socket Unix y trabajos en SQLite | Los procesos de prueba comparten usuario. Queda fuera del despliegue. |
@@ -23,7 +24,7 @@ El flujo por SSH tiene prioridad sobre la preparación de tarjetas con cloud-ini
 2. **Alta.** Horizonte y la API Python comparten origen HTTPS. El propietario presenta el código de un solo uso y crea la primera cuenta. La API funciona sin root. Las operaciones de escritura requieren sesión y protección CSRF. Solo el alta está disponible antes del emparejamiento.
 3. **Consulta.** La API autenticada ofrece `GET /api/v1/system` mediante el mismo lector que la terminal. La vista real se carga sin `demo.js`. Si una lectura falla muestra «Sin datos». Si se pierde la conexión conserva la hora de la última respuesta y señala que está desactualizada.
 4. **Plan.** La API entrega el catálogo de Forge y recibe una selección explícita. El servidor valida identificadores, calcula roles de almacenamiento y muestra requisitos pendientes. Se guarda la configuración deseada por separado de las credenciales y de las mediciones. La revisión debe reflejar exactamente las operaciones que se aplicarán.
-5. **Aplicación.** Las acciones autorizadas pasan al ejecutor por un socket Unix con permisos restringidos. El ejecutor vuelve a validar cada operación, la traduce a una invocación fija y serializa los cambios. La web nunca proporciona rutas de scripts, comandos ni contenido de `.env`. Cada cambio tiene un trabajo persistente con resultado y diagnóstico sin secretos. Una operación interrumpida debe poder identificarse al reiniciar.
+5. **Aplicación.** Las acciones autorizadas pasan al ejecutor por un socket Unix con permisos restringidos. El ejecutor vuelve a validar cada operación, la traduce a una invocación fija y serializa los cambios. La web nunca proporciona rutas de scripts, comandos ni contenido de `.env`. Cada cambio tiene un trabajo persistente con resultado y diagnóstico sin secretos. Una operación interrumpida debe poder identificarse al reiniciar. El [diseño del ejecutor](ejecutor.md) desarrolla este paso.
 
 ## Primera interfaz de lectura
 
@@ -83,6 +84,10 @@ El [panel de lectura](instalacion.md) implementa los tres primeros pasos. La API
 - La selección representa el estado completo de un bloque propio delimitado por `# BEGIN CONFITURA MOUNTS` y `# END CONFITURA MOUNTS`. Una función sin asignar retira su línea. El bloque de Confiraspa se trata como ajeno.
 - La respuesta solo incluye líneas de ese bloque, ya que el resto de `fstab` puede contener credenciales.
 - Las líneas usan `nofail` para arrancar aunque falte el disco, y `nosuid,nodev`. Con `nofail`, un servicio podría escribir en la SD si el disco no está. El ejecutor deberá impedirlo antes de habilitar los montajes.
+
+## Trabajos
+
+`GET /api/v1/jobs` devuelve los 50 últimos trabajos y `GET /api/v1/jobs/{id}` uno de ellos, con sesión. Responden 503 si el ejecutor no está disponible, sin afectar al resto del panel. Horizonte aún no los muestra, porque ninguna operación crea trabajos.
 
 ## Condiciones para conectar las piezas
 

@@ -7,8 +7,12 @@ import ssl
 import subprocess
 import sys
 import time
+import uuid
 from http.client import HTTPSConnection
 from pathlib import Path
+
+sys.path.insert(0, "/opt/confitura")
+from confitura.client import call as execute  # noqa: E402
 
 stage = sys.argv[1]
 origin = "https://127.0.0.1:8443"
@@ -29,6 +33,88 @@ def call(path, body=None, expected=200):
     return content
 
 
+EXECUTOR = "confitura-executor.service"
+
+
+def outsider(group):
+    """Consulta los trabajos con la identidad de nobody y el grupo indicado."""
+    code = "from confitura.client import call; print(call('job.list'))"
+    return subprocess.run(["setpriv", "--reuid=nobody", "--regid=" + group, "--clear-groups",
+                           "python3", "-BsE", "-c", code], cwd="/opt/confitura", capture_output=True, text=True)
+
+
+def answer(op, args=None, request_id=None):
+    for attempt in range(60):
+        try:
+            return execute(op, args, request_id, timeout=60)
+        except (OSError, ValueError):  # systemd puede estar reiniciando el ejecutor.
+            if attempt == 59:
+                raise
+            time.sleep(1)
+
+
+def finished(job):
+    for _ in range(120):
+        current = answer("job.get", {"id": job})["job"]
+        if current["state"] != "running":
+            return current
+        time.sleep(1)
+    raise AssertionError(current)
+
+
+def probe(mode):
+    for _ in range(30):
+        result = answer("lab.probe", {"mode": mode}, str(uuid.uuid4()))
+        if result.get("error") != "busy":  # El trabajo anterior puede estar soltando los bloqueos.
+            return result["job"]["id"]
+        time.sleep(1)
+    raise AssertionError(result)
+
+
+def check_sandbox():
+    """Usa operaciones de prueba con los permisos previstos para aplicar montajes."""
+    units = Path("/run/systemd/system")
+    script = Path("/run/lab-probe.py")
+    script.write_text(Path("/lab/probe.py").read_text())
+    (units / "media-Prueba.mount").write_text(
+        "[Mount]\nWhat=tmpfs\nWhere=/media/Prueba\nType=tmpfs\nOptions=nosuid,nodev\n")
+    drop = units / (EXECUTOR + ".d") / "lab.conf"
+    drop.parent.mkdir()
+    drop.write_text("[Service]\nExecStart=\nExecStart=/usr/bin/python3 -BsE /run/lab-probe.py\n"
+                    "ReadWritePaths=/etc /media\n"
+                    "CapabilityBoundingSet=CAP_LINUX_IMMUTABLE CAP_DAC_READ_SEARCH\n")
+    subprocess.run(["systemctl", "daemon-reload"], check=True)
+    subprocess.run(["systemctl", "restart", EXECUTOR], check=True)
+    folder = Path("/media/Prueba")
+    job = finished(probe("mount"))
+    assert job["state"] == "succeeded", job
+    assert os.path.ismount(folder) and Path("/etc/lab-probe").exists()
+    (folder / "en-el-disco").touch()
+    job = finished(probe("unmount"))
+    assert job["state"] == "succeeded" and not os.path.ismount(folder), job
+    try:
+        (folder / "en-la-sd").touch()
+        raise AssertionError("La carpeta admite archivos sin el disco")
+    except PermissionError:
+        pass
+    job = probe("hang")
+    assert answer("lab.probe", {"mode": "hang"}, str(uuid.uuid4())) == {"error": "busy"}
+    busy = subprocess.run(["bash", "/lab/deploy/install.sh"], capture_output=True, text=True)
+    assert busy.returncode == 1 and "en curso" in busy.stderr, busy
+    subprocess.run(["systemctl", "kill", "--signal=KILL", EXECUTOR], check=True)
+    job = finished(job)
+    assert (job["state"], job["error"], job["step"]) == ("failed", "interrupted", "esperar"), job
+    subprocess.run(["chattr", "-i", folder], check=True)
+    folder.rmdir()
+    Path("/etc/lab-probe").unlink()
+    drop.unlink()
+    drop.parent.rmdir()
+    (units / "media-Prueba.mount").unlink()
+    subprocess.run(["systemctl", "daemon-reload"], check=True)
+    subprocess.run(["systemctl", "restart", EXECUTOR], check=True)
+    print("LAB_SANDBOX immutable etc mount interrupted")
+
+
 for attempt in range(60):
     try:
         assert b"panel.js" in call("/")
@@ -43,6 +129,7 @@ assert os.stat("/proc/" + pid).st_uid != 0
 call("/api/v1/system", expected=401)
 call("/api/v1/storage", expected=401)
 call("/api/v1/storage/plan", {"roles": {}}, 401)
+call("/api/v1/jobs", expected=401)
 if stage != "repeat":
     # El arranque de ensayo omite el disparo inicial de udev, que publica los UUID.
     subprocess.run(["udevadm", "trigger", "--subsystem-match=block", "--action=add"], check=True)
@@ -58,6 +145,21 @@ if stage == "setup":
 else:
     assert not session["setup"]
     call("/api/v1/auth/login", {"password": password.read_text()})
+result = outsider("nogroup")
+assert result.returncode and "PermissionError" in result.stderr, result
+result = outsider("confitura-panel")
+assert "forbidden" in result.stdout, result
+if stage == "setup":
+    assert json.loads(call("/api/v1/jobs")) == {"jobs": []}
+    check_sandbox()
+# El panel lee el historial con su propia identidad y este sobrevive a la reinstalación y al reinicio.
+jobs = json.loads(call("/api/v1/jobs"))["jobs"]
+assert [job["state"] for job in jobs] == ["failed", "succeeded", "succeeded"], jobs
+assert all(job["origin"] == "terminal" for job in jobs)
+assert json.loads(call("/api/v1/jobs/" + jobs[0]["id"]))["job"] == jobs[0]
+assert answer("lab.probe", {"mode": "mount"}, str(uuid.uuid4())) == {"error": "unknown_operation"}
+assert jobs[0]["id"] in subprocess.check_output(["/usr/local/bin/confitura", "trabajos"], text=True)
+print("LAB_EXECUTOR", len(jobs), "jobs")
 data = json.loads(call("/api/v1/system"))
 disks = json.loads(call("/api/v1/storage"))["disks"]
 assert disks and any(d["system"] and d["protected"] for d in disks), disks

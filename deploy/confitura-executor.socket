@@ -1,0 +1,12 @@
+[Unit]
+Description=Acceso local al ejecutor de Confitura
+
+[Socket]
+ListenStream=/run/confitura-executor.sock
+# SECURITY: solo root y el panel. El ejecutor comprueba además la identidad.
+SocketUser=root
+SocketGroup=confitura-panel
+SocketMode=0660
+
+[Install]
+WantedBy=sockets.target

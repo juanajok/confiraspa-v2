@@ -5,14 +5,18 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 dest=/opt/confitura
 config=/etc/confitura
-unit=/etc/systemd/system/confitura.service
-files=(src/confitura/{__init__,server,system,storage,mounts}.py web/{panel.html,horizonte.css,panel.css,panel.js} deploy/confitura.service)
+units=/etc/systemd/system
+command=/usr/local/bin/confitura
+modules=(src/confitura/{__init__,__main__,client,executor,jobs,mounts,server,storage,system}.py)
+services=(deploy/confitura.service deploy/confitura-executor.{service,socket})
+files=("${modules[@]}" web/{panel.html,horizonte.css,panel.css,panel.js} "${services[@]}" deploy/confitura)
 for file in "${files[@]}"; do
     [[ -s "$file" ]] || { printf 'Falta %s\n' "$file" >&2; exit 1; }
 done
 if [[ ${1:-} == --dry-run ]]; then
     printf 'Simulación sin cambios. Se instalarían python3-aiohttp, openssl, iproute2 y curl si faltan.\n'
-    printf 'Cuenta de sistema confitura-panel. Panel en %s, certificado en %s y unidad %s. HTTPS IPv4 en 8443.\n' "$dest" "$config" "$unit"
+    printf 'Cuenta de sistema confitura-panel. Panel en %s, certificado en %s y unidades confitura y confitura-executor en %s. HTTPS IPv4 en 8443.\n' "$dest" "$config" "$units"
+    printf 'Ejecutor root sin operaciones que modifiquen el equipo. Orden de terminal en %s.\n' "$command"
     exit 0
 fi
 [[ $# == 0 && $EUID == 0 ]] || { printf 'Uso: sudo bash deploy/install.sh\n' >&2; exit 1; }
@@ -20,10 +24,18 @@ fi
 if [[ ! -r /proc/device-tree/model ]] || ! grep -aq 'Raspberry Pi' /proc/device-tree/model; then
     printf 'No se ha detectado una Raspberry Pi.\n' >&2; exit 1
 fi
-exec 9>/run/confitura-install.lock
-flock -n 9 || { printf 'Hay otra instalación en curso.\n' >&2; exit 1; }
-if [[ ! -f $config/managed ]] && [[ -e $dest || -e $config || -e $unit || -e /var/lib/confitura ]]; then
+# El ejecutor toma el mismo bloqueo. Solo root puede abrirlo.
+previous_umask=$(umask)
+umask 077
+exec 9>/run/lock/confitura_install.lock
+umask "$previous_umask"
+flock -n 9 || { printf 'Hay otra instalación o un trabajo de Confitura en curso.\n' >&2; exit 1; }
+if [[ ! -f $config/managed ]] && [[ -e $dest || -e $config || -e $units/confitura.service || -e /var/lib/confitura ]]; then
     printf 'Ya existen rutas de Confitura sin marca de instalación. Se cancela.\n' >&2
+    exit 1
+fi
+if [[ -e $command ]] && ! grep -q '^# Terminal de Confitura$' "$command"; then
+    printf 'Ya existe otra orden en %s. Se cancela.\n' "$command" >&2
     exit 1
 fi
 if ! python3 -I -c 'import aiohttp, sys; assert sys.version_info >= (3, 9)' 2>/dev/null ||
@@ -51,9 +63,10 @@ u confitura-panel - "Panel Confitura" /nonexistent /usr/sbin/nologin
 USERS
 touch "$config/panel-user"
 install -d -m 0755 "$dest" "$dest/confitura" "$dest/web"
-install -m 0644 src/confitura/{__init__,server,system,storage,mounts}.py "$dest/confitura/"
+install -m 0644 "${modules[@]}" "$dest/confitura/"
 install -m 0644 web/{panel.html,horizonte.css,panel.css,panel.js} "$dest/web/"
-install -m 0644 deploy/confitura.service "$unit"
+install -m 0644 "${services[@]}" "$units/"
+install -m 0755 deploy/confitura "$command"
 umask 077
 if [[ ! -s $config/key.pem ]]; then
     openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -out "$config/key.pem"
@@ -78,7 +91,12 @@ print(code)
 PY
 )
 systemctl daemon-reload
-systemctl enable confitura.service
+systemctl enable confitura.service confitura-executor.service confitura-executor.socket
+# systemd no reinicia un socket mientras su servicio lo usa. El bloqueo garantiza
+# que no hay ningún trabajo en marcha.
+systemctl stop confitura-executor.service confitura-executor.socket
+systemctl start confitura-executor.socket
+systemctl start confitura-executor.service
 systemctl restart confitura.service
 # systemd inicia Python antes de que el panel acepte conexiones TLS.
 if ! status=$(curl --noproxy '*' -fs --retry 60 --retry-connrefused --retry-delay 1 --retry-max-time 90 --max-time 10 \

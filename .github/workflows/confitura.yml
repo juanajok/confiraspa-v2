@@ -28,4 +28,4 @@ jobs:
       - name: Simular la instalación y validar la unidad
         run: |
           bash deploy/install.sh --dry-run
-          systemd-analyze verify deploy/confitura.service
+          systemd-analyze verify deploy/confitura.service deploy/confitura-executor.{service,socket}
