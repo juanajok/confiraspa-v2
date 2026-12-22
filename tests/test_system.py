@@ -93,3 +93,49 @@ class SystemTests(unittest.TestCase):
         result = snapshot(self.proc, self.proc)
         self.assertEqual(result["swap"]["total_bytes"], 0)
         self.assertEqual(result["zram"]["total_bytes"], 0)
+
+    @patch("confitura.system._read_command")
+    def test_network(self, command):
+        from confitura.system import _interfaces
+        command.return_value = """[{"flags":["LOOPBACK"]},
+            {"ifname":"eth0","ifindex":2,"flags":["UP","LOWER_UP"],
+             "addr_info":[{"family":"inet","local":"192.168.1.4"},
+                          {"family":"inet6","local":"fe80::1"}],
+             "stats64":{"rx":{"bytes":100},"tx":{"bytes":0}}},
+            {"ifname":"wlan0","ifindex":3,"flags":["UP"],"addr_info":[]}]"""
+        wired, wifi = _interfaces()
+        self.assertEqual(wired, dict(name="eth0", index=2, up=True, rx=100, tx=0,
+                                     addresses=["192.168.1.4", "fe80::1"]))
+        self.assertFalse(wifi["up"])
+        self.assertIsNone(wifi["rx"])
+        command.return_value = ""
+        self.assertIsNone(_interfaces())
+
+    @patch("confitura.system._read_command")
+    def test_services(self, command):
+        from confitura.system import _services
+        self.write("var/lib/confitura/stopped-services", "smbd.service\nsonarr.service\n")
+        command.return_value = "\n\n".join(
+            f"Id={unit}.service\nActiveState={active}\nLoadState={load}"
+            for unit, active, load in [
+                ("smbd", "inactive", "loaded"), ("sonarr", "failed", "loaded"),
+                ("confitura", "active", "loaded"), ("ssh", "inactive", "loaded"),
+                ("radarr", "inactive", "not-found")])
+        result = _services(self.proc)
+        self.assertEqual(result["smbd.service"], "stopped")
+        self.assertEqual(result["ssh.service"], "inactive")
+        self.assertEqual(result["sonarr.service"], "failed")
+        self.assertEqual(result["confitura.service"], "active")
+        self.assertEqual(result["plexmediaserver.service"], "unknown")
+        self.assertNotIn("radarr.service", result)
+
+    def test_alerts(self):
+        from confitura.system import _alerts
+        sys = self.proc / "sys"
+        self.assertEqual(_alerts(sys), dict(undervoltage=None, thermal_limit=None))
+        self.write("sys/class/hwmon/hwmon1/name", "rpi_volt")
+        self.write("sys/class/thermal/cooling_device2/type", "cpufreq-cpu0")
+        for value in (0, 1):
+            self.write("sys/class/hwmon/hwmon1/in0_lcrit_alarm", str(value))
+            self.write("sys/class/thermal/cooling_device2/cur_state", str(value))
+            self.assertEqual(_alerts(sys), dict(undervoltage=bool(value), thermal_limit=bool(value)))

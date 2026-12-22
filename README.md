@@ -12,7 +12,7 @@ sudo bash deploy/install.sh
 
 Abre la dirección HTTPS que muestra la terminal. **Antes de introducir el código, compara la huella SHA-256 del certificado con la impresa por SSH.** Si difieren, detente. Crea la contraseña de administración en el navegador. El código caduca en 15 minutos. Si caduca antes del alta, repite el comando.
 
-El panel consulta el equipo, la CPU, la temperatura, la memoria, la swap, ZRAM y el disco cada 15 segundos. El porcentaje de uso de CPU aparece a partir de la segunda lectura. El instalador conserva la cuenta al repetirse y reinicia el servicio. Todavía no gestiona aplicaciones ni discos. [Requisitos, efectos y diagnóstico](docs/instalacion.md).
+El panel consulta el equipo, la CPU, la temperatura, la memoria, la swap, ZRAM y el disco cada 15 segundos. El [sol de Horizonte](docs/arquitectura.md#el-sol-de-horizonte) resume sensores, red, servicios y temporizadores de APT. El uso de CPU y el tráfico aparecen tras dos lecturas. El historial conserva hasta 60 muestras en la pestaña. El instalador conserva la cuenta al repetirse y reinicia el servicio. Todavía no gestiona aplicaciones ni discos. [Requisitos, efectos y diagnóstico](docs/instalacion.md).
 
 ## Probar la maqueta de Horizonte
 

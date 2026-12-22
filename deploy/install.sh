@@ -11,8 +11,8 @@ for file in "${files[@]}"; do
     [[ -s "$file" ]] || { printf 'Falta %s\n' "$file" >&2; exit 1; }
 done
 if [[ ${1:-} == --dry-run ]]; then
-    printf 'Simulación sin cambios. Se instalarían python3-aiohttp, openssl y curl si faltan.\n'
-    printf 'Panel en %s, certificado en %s y unidad %s. HTTPS IPv4 en 8443.\n' "$dest" "$config" "$unit"
+    printf 'Simulación sin cambios. Se instalarían python3-aiohttp, openssl, iproute2 y curl si faltan.\n'
+    printf 'Cuenta de sistema confitura-panel. Panel en %s, certificado en %s y unidad %s. HTTPS IPv4 en 8443.\n' "$dest" "$config" "$unit"
     exit 0
 fi
 [[ $# == 0 && $EUID == 0 ]] || { printf 'Uso: sudo bash deploy/install.sh\n' >&2; exit 1; }
@@ -27,9 +27,9 @@ if [[ ! -f $config/managed ]] && [[ -e $dest || -e $config || -e $unit || -e /va
     exit 1
 fi
 if ! python3 -I -c 'import aiohttp, sys; assert sys.version_info >= (3, 9)' 2>/dev/null ||
-    ! command -v openssl >/dev/null || ! command -v curl >/dev/null; then
+    ! command -v openssl >/dev/null || ! command -v ip >/dev/null || ! command -v curl >/dev/null; then
     apt-get update
-    apt-get install -y --no-install-recommends python3-aiohttp openssl curl
+    apt-get install -y --no-install-recommends python3-aiohttp openssl curl iproute2
 fi
 python3 -I -c 'import aiohttp, sys; assert sys.version_info >= (3, 9)'
 if [[ ! -f $config/managed ]]; then
@@ -37,8 +37,19 @@ if [[ ! -f $config/managed ]]; then
 with socket.socket() as sock:
     sock.bind(("0.0.0.0", 8443))' || { printf 'Puerto 8443 no disponible.\n' >&2; exit 1; }
 fi
+# La imagen Lite puede carecer de resolución de usuarios dinámicos para D-Bus.
+if [[ ! -f $config/panel-user ]]; then
+    if getent passwd confitura-panel >/dev/null || getent group confitura-panel >/dev/null; then
+        printf 'Ya existe una cuenta o grupo confitura-panel sin marca de instalación.\n' >&2
+        exit 1
+    fi
+fi
 install -d -m 0700 "$config"
 touch "$config/managed"
+systemd-sysusers - <<'USERS'
+u confitura-panel - "Panel Confitura" /nonexistent /usr/sbin/nologin
+USERS
+touch "$config/panel-user"
 install -d -m 0755 "$dest" "$dest/confitura" "$dest/web"
 install -m 0644 src/confitura/{__init__,server,system}.py "$dest/confitura/"
 install -m 0644 web/{panel.html,horizonte.css,panel.css,panel.js} "$dest/web/"

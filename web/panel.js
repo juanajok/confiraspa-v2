@@ -33,7 +33,11 @@ function showForm(first) {
     : 'Usa la contraseña de administración de Confitura.';
   ui.entrar.textContent = first ? 'Crear cuenta y entrar' : 'Entrar';
   previous = null;
-  for (const id of fields) ui[id].textContent = '';
+  networkSample = null;
+  ui.diagnostico.hidden = true;
+  bands.forEach((_, i) => band(i, '', ''));
+  for (const id of ['historial', 'interfaces', 'servicios', 'temporizadores']) ui[id].replaceChildren();
+  for (const id of [...fields, 'alarmas', 'calor', 'tension', 'limite']) ui[id].textContent = '';
 }
 
 function size(value) {
@@ -65,6 +69,101 @@ function swapUsage(sample) {
   return size(used) + ' de ' + size(sample.total_bytes);
 }
 
+const bands = ['salud', 'enlace', 'unidades', 'tareas'];
+const labels = {active: 'Activo', inactive: 'Inactivo', stopped: 'Parado por ti',
+  failed: 'Fallo', unknown: 'Sin datos'};
+let networkSample;
+
+function band(index, status, message) {
+  ui['b' + (index + 1)].className = status;
+  const target = ui[bands[index]];
+  target.className = status;
+  target.textContent = message;
+}
+
+function row(parent, ...values) {
+  const table = parent === ui.historial;
+  const line = document.createElement(table ? 'tr' : 'div');
+  values.forEach((value, i) => {
+    const cell = document.createElement(table ? 'td' : i ? 'dd' : 'dt');
+    cell.textContent = value;
+    line.append(cell);
+  });
+  parent.append(line);
+}
+
+function rate(bytes, seconds) {
+  const kib = bytes / seconds / 1024;
+  return kib >= 1024 ? (kib / 1024).toFixed(1) + ' MiB/s' : kib.toFixed(1) + ' KiB/s';
+}
+
+function network({interfaces, sample_seconds: time}) {
+  const last = networkSample;
+  networkSample = {interfaces, time};
+  ui.interfaces.replaceChildren();
+  if (!interfaces?.length) {
+    const text = interfaces ? 'Sin interfaces externas' : 'Sin datos';
+    row(ui.interfaces, 'Enlace', text);
+    return band(1, interfaces ? 'warn' : 'unknown', text);
+  }
+  let online = 0;
+  for (const link of interfaces) {
+    const prior = last?.interfaces?.find(x => x.index === link.index && x.name === link.name);
+    const dt = time - last?.time;
+    let traffic = 'Midiendo…';
+    if (link.rx == null || link.tx == null) traffic = 'Sin contadores';
+    else if (prior?.up && dt > 0 && prior.rx != null && prior.tx != null &&
+             link.rx >= prior.rx && link.tx >= prior.tx) {
+      traffic = 'Entrada ' + rate(link.rx - prior.rx, dt) + '\nSalida ' + rate(link.tx - prior.tx, dt);
+    }
+    if (link.up && link.addresses.length) online++;
+    row(ui.interfaces, link.name, (link.up ? 'Con enlace' : 'Desconectada') + '\n' +
+      (link.addresses.join('\n') || 'Sin dirección') + (link.up ? '\n' + traffic : ''));
+  }
+  band(1, online ? 'ok' : 'warn', online ? online + ' con enlace e IP' : 'Sin enlace con IP');
+}
+
+function units(services, timers) {
+  const list = timers ? ui.temporizadores : ui.servicios;
+  list.replaceChildren();
+  const entries = Object.entries(services || {}).filter(([name]) => name.endsWith(timers ? '.timer' : '.service'));
+  for (const [name, state] of entries) row(list, name, labels[state]);
+  const states = entries.map(([, state]) => state);
+  const index = timers ? 3 : 2;
+  if (!states.length) row(list, 'Estado', 'Sin datos');
+  if (states.includes('failed')) band(index, 'warn', 'Fallo en systemd');
+  else if (states.includes('inactive')) band(index, 'warn', 'Hay unidades inactivas');
+  else if (!states.length || states.includes('unknown')) band(index, 'unknown', 'Sin datos completos');
+  else band(index, 'ok', (timers ? 'APT · ' : '') + states.filter(s => s === 'active').length +
+    ' activos' + (states.includes('stopped') ? ' · con paradas solicitadas' : ''));
+}
+
+function diagnose(data) {
+  ui.diagnostico.hidden = false;
+  const heat = data.temperature_c == null ? null : data.temperature_c >= 80;
+  const {undervoltage, thermal_limit} = data.alerts || {};
+  const alarms = [];
+  for (const [id, value, warning] of [['calor', heat, 'Temperatura de 80 °C o más'],
+    ['tension', undervoltage, 'Baja tensión'], ['limite', thermal_limit, 'Frecuencia limitada por calor']]) {
+    ui[id].textContent = value == null ? 'Sin datos' : value ? 'Alerta' : 'Sin alerta';
+    if (value) alarms.push(warning);
+  }
+  ui.alarmas.textContent = alarms.join(' · ');
+  const missing = [heat, undervoltage, thermal_limit].some(v => v == null);
+  if (alarms.length) band(0, 'warn', 'Revisar sensores');
+  else if (missing) band(0, 'unknown', 'Sin datos completos');
+  else band(0, 'ok', 'Sensores sin alertas');
+  network(data);
+  units(data.services, false);
+  units(data.services, true);
+  for (const id of bands.slice(1)) {
+    if (ui[id].className === 'warn') alarms.push(({enlace: 'Red', unidades: 'Servicios', tareas: 'APT'})[id] + ' · ' + ui[id].textContent);
+  }
+  row(ui.historial, new Date().toLocaleTimeString('es'), ui.cpu.textContent, ui.ram.textContent,
+    ui.temperatura.textContent, alarms.join(' · ') || (bands.some(id => ui[id].className === 'unknown') ? 'Datos parciales' : '—'));
+  if (ui.historial.childElementCount > 60) ui.historial.firstElementChild.remove();
+}
+
 async function refresh() {
   const data = await api('system');
   ui.estado.hidden = ui.salir.hidden = ui.acciones.hidden = false;
@@ -87,6 +186,7 @@ async function refresh() {
     Math.floor(t / 86400) + ' d ' + Math.floor(t / 3600 % 24) + ' h ' + Math.floor(t / 60 % 60) + ' min';
   metric('ram', data.memory?.total_bytes - data.memory?.available_bytes, data.memory?.total_bytes);
   metric('disco', data.root_disk?.used_bytes, data.root_disk?.total_bytes);
+  diagnose(data);
 }
 
 async function start() {
@@ -105,6 +205,11 @@ async function run(action) {
     ui.aviso.textContent = '';
   } catch (error) {
     previous = null;
+    networkSample = null;
+    if (!ui.estado.hidden) {
+      bands.forEach((_, i) => band(i, 'unknown', 'Sin conexión'));
+      ui.alarmas.textContent = '';
+    }
     if (error.message === '401' && action === refresh) {
       showForm(false);
       ui.aviso.textContent = 'Tu sesión ha caducado.';

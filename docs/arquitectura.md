@@ -10,7 +10,7 @@ El propietario instala Raspberry Pi OS, ejecuta un comando por SSH y continúa e
 | [Panel local](../web/panel.html) | Consulta real por HTTPS con `panel.js` y los estilos de Horizonte | No carga la simulación. |
 | [Instalador](../deploy/install.sh) | Despliega la unidad de systemd y prepara el alta | Pendiente de validar en una Pi física. |
 | [API](../src/confitura/server.py) | aiohttp sirve los archivos del panel y la API autenticada | Cuenta única en SQLite, sesiones en memoria. Sin ejecutor. |
-| [src/confitura/](../src/confitura/system.py) | Lectura local de Linux y salida JSON por terminal | Sin red, cambios de estado ni dependencias externas. |
+| [src/confitura/](../src/confitura/system.py) | Lectura local de Linux y salida JSON por terminal | Solo consulta Linux, iproute2 y systemd. |
 | [forge/](../forge/catalog.json) | Catálogo y compilación del manifiesto v1 | F0 aplica nombre y zona horaria. Deja pendientes servicios, discos y copias. |
 | [spike/](../spike/README.md) | Experimento de API, socket Unix y trabajos en SQLite | Los procesos de prueba comparten usuario. Queda fuera del despliegue. |
 | [Confiraspa](confiraspa/README.md) | Aprovisionamiento existente por Bash | Conserva las rutas de `bootstrap.sh`, `install.sh`, `lib/`, `configs/` y `scripts/`. |
@@ -41,10 +41,26 @@ El flujo por SSH tiene prioridad sobre la preparación de tarjetas con cloud-ini
 | `cpu_mhz`, `temperature_c` | Frecuencia de CPU 0 en MHz y sensor térmico de CPU en °C, si están disponibles |
 | `swap` | `total_bytes` y `available_bytes` de `/proc/meminfo` |
 | `zram` | `total_bytes` y `used_bytes` de los dispositivos ZRAM activos en `/proc/swaps` |
+| `interfaces`, `sample_seconds` | `ip -j -s address show` y reloj monotónico del servidor. Cada interfaz incluye índice, nombre, enlace, direcciones y contadores de bytes recibidos y enviados |
+| `services` | Estado de servicios y temporizadores consultados con `systemctl show` |
+| `alerts` | Alarma de baja tensión de hwmon y estado de limitación térmica de CPU en sysfs |
 
 El navegador calcula el porcentaje de uso de CPU entre dos lecturas válidas. Reinicia la medición tras una desconexión o un cambio de sesión. El valor cero de swap indica que está inactiva. La capacidad de intercambio de ZRAM ya está incluida en el total de swap.
 
-Quedan pendientes la red, los servicios y el diagnóstico de salud. Ver la [hoja de ruta](hoja-de-ruta.md).
+## El sol de Horizonte
+
+Las franjas se leen de arriba abajo. La leyenda da el resultado por escrito. Las rayas indican una incidencia y una franja tenue indica datos incompletos. Un aviso conocido tiene prioridad sobre una lectura ausente.
+
+| Franja | Qué comprueba |
+| --- | --- |
+| Sistema | Temperatura de CPU desde 80 °C, umbral de aviso del panel. Alarma de baja tensión del [controlador de la Pi](https://github.com/raspberrypi/linux/blob/rpi-6.12.y/drivers/hwmon/raspberrypi-hwmon.c) y limitación térmica activa de cpufreq cuando Linux publica esos sensores. La frecuencia instantánea por sí sola puede bajar en reposo. |
+| Red | Al menos una interfaz distinta de loopback con enlace y dirección IPv4 o IPv6. Incluye interfaces virtuales. No comprueba Internet ni la accesibilidad desde otro equipo. |
+| Servicios | Confitura, SSH, Samba, Plex, Transmission, Sonarr y Radarr si están instalados. Se comprueba la unidad de systemd. La respuesta de la aplicación queda fuera de esta prueba. |
+| Mantenimiento | Temporizadores de APT para actualización de índices y paquetes. Las copias quedan para [#39](https://github.com/juanajok/confiraspa-v2/issues/39). |
+
+El panel solo lee. Una unidad inactiva se muestra como «Parado por ti» si figura en `/var/lib/confitura/stopped-services`, con un nombre de unidad completo por línea. Ese registro opcional expresa las paradas solicitadas y debe retirarse la entrada al reanudar el servicio. Hasta que exista el ejecutor, el administrador puede mantenerlo por SSH. Una parada sin registro se muestra como «Inactivo». Un fallo siempre prevalece. Si la consulta falla se muestra «Sin datos».
+
+El tráfico medio requiere dos lecturas del mismo índice y nombre con enlace y contadores crecientes o iguales. Una desconexión, un reinicio de contadores o una nueva sesión reinician la medición. La pestaña conserva hasta 60 lecturas correctas en memoria, unos 15 minutos al ritmo normal. Actualizar manualmente también añade una fila. Recargar, salir o caducar la sesión vacía el historial.
 
 El [panel de lectura](instalacion.md) implementa los tres primeros pasos. La API ofrece `GET /api/v1/auth/session` para identificar el estado del alta. Los POST de `setup`, `login` y `logout` bajo `/api/v1/auth/` requieren JSON, origen HTTPS coincidente y la cabecera `X-Confitura: 1`. No se habilita CORS. El servicio usa aiohttp del sistema para servir HTTP y gestionar peticiones sin un proceso adicional.
 

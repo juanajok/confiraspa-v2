@@ -1,7 +1,10 @@
 """Lecturas independientes de Linux, sin invocar el instalador."""
 
+import json
 import shlex
 import socket
+import subprocess
+import time
 from pathlib import Path
 from shutil import disk_usage
 
@@ -135,7 +138,12 @@ def snapshot(proc: Path = Path("/proc"), root: Path = Path("/")) -> dict:
     fields = _meminfo(proc / "meminfo")
     sys = root / "sys"
     khz = _integer(sys / "devices/system/cpu/cpu0/cpufreq/scaling_cur_freq")
+    interfaces = _interfaces()
     return {
+        "interfaces": interfaces,
+        "sample_seconds": time.monotonic(),
+        "services": _services(root),
+        "alerts": _alerts(sys),
         "model": _text(proc / "device-tree/model"),
         "revision": _revision(proc),
         "os": _os_name(root),
@@ -150,3 +158,76 @@ def snapshot(proc: Path = Path("/proc"), root: Path = Path("/")) -> dict:
         "memory": _capacity(fields, "MemTotal", "MemAvailable"),
         "root_disk": disk,
     }
+
+
+def _read_command(*args):
+    try:
+        # systemctl puede devolver un código de error y resultados parciales.
+        return subprocess.run(args, timeout=4, capture_output=True, text=True).stdout
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        return ""
+
+
+def _interfaces():
+    output = _read_command("/usr/sbin/ip", "-j", "-s", "address", "show")
+    try:
+        items = []
+        for link in json.loads(output):
+            if "LOOPBACK" in link["flags"]:
+                continue
+            stats = link.get("stats64", {})
+            items.append({
+                "name": link["ifname"], "index": link["ifindex"],
+                "up": "UP" in link["flags"] and "LOWER_UP" in link["flags"],
+                "addresses": [a["local"] for a in link["addr_info"]
+                              if a["family"] in ("inet", "inet6")],
+                "rx": stats.get("rx", {}).get("bytes"),
+                "tx": stats.get("tx", {}).get("bytes"),
+            })
+        return items
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+UNITS = ("confitura.service", "ssh.service", "smbd.service", "plexmediaserver.service",
+         "transmission-daemon.service", "sonarr.service", "radarr.service",
+         "apt-daily.timer", "apt-daily-upgrade.timer")
+
+
+def _services(root):
+    stopped = set((_text(root / "var/lib/confitura/stopped-services") or "").splitlines())
+    output = _read_command("/usr/bin/systemctl", "show", "--no-pager",
+                           "--property=Id,LoadState,ActiveState", *UNITS)
+    states = dict.fromkeys(UNITS, "unknown")
+    for block in output.strip().split("\n\n"):
+        props = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        name = props.get("Id")
+        if name not in states:
+            continue
+        load = props.get("LoadState")
+        active = props.get("ActiveState")
+        if active == "failed":
+            states[name] = "failed"
+        elif load == "not-found":
+            del states[name]
+        elif load == "loaded" and active in ("active", "inactive"):
+            states[name] = ("stopped" if active == "inactive" and name in stopped
+                            and name.endswith(".service") else active)
+    return states
+
+
+def _alerts(sys):
+    voltage = limited = None
+    for hw in (sys / "class/hwmon").glob("hwmon*"):
+        if _text(hw / "name") in ("rpi_volt", "raspberrypi_hwmon"):
+            alarm = _integer(hw / "in0_lcrit_alarm")
+            if alarm in (0, 1):
+                voltage = bool(alarm)
+    for device in (sys / "class/thermal").glob("cooling_device*"):
+        if (_text(device / "type") or "").startswith(("thermal-cpufreq-", "cpufreq-cpu")):
+            state = _integer(device / "cur_state")
+            if state is not None and state >= 0:
+                limited = state > 0
+                if limited:
+                    break
+    return {"undervoltage": voltage, "thermal_limit": limited}

@@ -130,7 +130,7 @@ def create_app(state, assets, pairing):
     async def system(request):
         if not authenticated(request):
             raise web.HTTPUnauthorized()
-        return web.json_response(snapshot())
+        return web.json_response(await asyncio.to_thread(snapshot))
 
     files = {"/": ("panel.html", "text/html"), "/panel.js": ("panel.js", "text/javascript"),
              "/horizonte.css": ("horizonte.css", "text/css"), "/panel.css": ("panel.css", "text/css")}

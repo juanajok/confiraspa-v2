@@ -4,6 +4,7 @@ After=network.target
 
 [Service]
 DynamicUser=yes
+User=confitura-panel
 StateDirectory=confitura
 StateDirectoryMode=0700
 WorkingDirectory=/opt/confitura
@@ -18,7 +19,7 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
-RestrictAddressFamilies=AF_INET AF_UNIX
+RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
 IPAddressDeny=any
 IPAddressAllow=127.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
 CapabilityBoundingSet=

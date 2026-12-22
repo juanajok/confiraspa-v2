@@ -4,14 +4,23 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const read = file => fs.readFileSync(path.join(__dirname, '../web', file), 'utf8');
+function element() {
+  return {
+    children: [],
+    append(item) { this.children.push(item); },
+    replaceChildren() { this.children = []; },
+    get childElementCount() { return this.children.length; },
+    get firstElementChild() { return {remove: () => this.children.shift()}; }
+  };
+}
 const elements = [...read('panel.html').matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)]
-  .map(([tag, id]) => ({id, hidden: tag.includes('hidden'), reset() {}}));
+  .map(([tag, id]) => Object.assign(element(), {id, hidden: tag.includes('hidden'), reset() {}}));
 const ui = Object.fromEntries(elements.map(el => [el.id, el]));
 const calls = [];
 const replies = [];
 let poll;
 const browser = {
-  document: {querySelectorAll: () => elements},
+  document: {createElement: element, querySelectorAll: () => elements},
   AbortSignal,
   setTimeout(callback) { poll = callback; },
   clearTimeout() { poll = undefined; },
@@ -58,14 +67,52 @@ async function test() {
   replies.push([200, {cpu_times: {total: 10, idle: 2}}]);
   await poll();
   assert.equal(ui.cpu.textContent, 'Sin datos');
+  const sample = {
+    interfaces: [{name: 'eth0', index: 2, up: true, addresses: ['192.168.1.4'], rx: 100, tx: 300}],
+    sample_seconds: 50, alerts: {undervoltage: true, thermal_limit: true}, temperature_c: 80,
+    services: {'ssh.service': 'active', 'smbd.service': 'stopped', 'apt-daily.timer': 'failed'}
+  };
+  async function send() {
+    replies.push([200, structuredClone(sample)]);
+    await poll();
+  }
+  const traffic = () => ui.interfaces.children[0].children[1].textContent;
+  await send();
+  assert.match(traffic(), /Midiendo/);
+  assert.match(ui.alarmas.textContent, /80 °C.*Baja tensión.*Frecuencia/);
+  assert.equal(ui.b1.className, 'warn');
+  assert.equal(ui.b2.className, 'ok');
+  assert.equal(ui.b3.className, 'ok');
+  assert.equal(ui.b4.className, 'warn');
+  sample.sample_seconds += 2;
+  sample.interfaces[0].rx += 2048;
+  await send();
+  assert.match(traffic(), /Entrada 1.0 KiB.s\nSalida 0.0 KiB.s/);
+  sample.interfaces[0].rx = 0;
+  sample.sample_seconds++;
+  await send();
+  assert.match(traffic(), /Midiendo/);
+  sample.interfaces[0].up = false;
+  await send();
+  assert.equal(ui.b2.className, 'warn');
+  assert.match(traffic(), /Desconectada/);
+  sample.interfaces[0].up = true;
+  for (let i = 0; i < 61; i++) await send();
+  assert.equal(ui.historial.childElementCount, 60);
   const stamp = ui.parte.textContent;
   replies.push([503]);
   await poll();
   assert.equal(ui.parte.textContent, stamp);
   assert.match(ui.aviso.textContent, /no están actualizados/);
+  assert.equal(ui.b2.className, 'unknown');
+  sample.sample_seconds++;
+  await send();
+  assert.match(traffic(), /Midiendo/);
   replies.push([401]);
   await poll();
   assert.equal(ui.estado.hidden, true);
+  assert.equal(ui.historial.childElementCount, 0);
+  assert.equal(ui.interfaces.childElementCount, 0);
   assert.equal(ui.ram.textContent, '');
   assert.equal(ui.modelo.textContent, '');
   assert.equal(ui.cpu.textContent, '');

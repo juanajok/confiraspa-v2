@@ -1,6 +1,6 @@
 .top-in{padding-block:12px}
-.marca::before,.astro{
-  content:"";display:block;border-radius:50%;aspect-ratio:1;
+.marca::before,.astro{content:"";display:block;border-radius:50%;aspect-ratio:1}
+.marca::before{
   background:linear-gradient(var(--sol-1) 33%,transparent 33% 36%,var(--sol-2) 36% 60%,
     transparent 60% 64%,var(--sol-3) 64% 82%,transparent 82% 87%,var(--sol-4) 87%);
 }
@@ -28,3 +28,29 @@
 .fichas dt{color:var(--tinta-2);flex-shrink:0}
 .fichas dd{font:500 14px/1.5 var(--f-dato);margin:0;text-align:right;overflow-wrap:anywhere}
 .fichas p{font-size:14px}
+.astro{display:grid;grid-template-rows:33% 24% 18% 13%;align-content:space-between;overflow:hidden;background:none}
+#b1,#diagnostico li:nth-child(1){--banda:var(--sol-1)}
+#b2,#diagnostico li:nth-child(2){--banda:var(--sol-2)}
+#b3,#diagnostico li:nth-child(3){--banda:var(--sol-3)}
+#b4,#diagnostico li:nth-child(4){--banda:var(--sol-4)}
+.astro i{background:var(--banda)}
+.astro .unknown{opacity:.3}
+.astro .warn{background:repeating-linear-gradient(135deg,var(--banda) 0 7px,transparent 7px 11px)}
+#diagnostico{padding:0;list-style:none;margin:20px 0}
+#diagnostico li{border-left:6px solid var(--banda);padding-left:12px;margin:6px 0}
+#diagnostico b{display:inline-block;min-width:9em}
+#alarmas,.warn{color:var(--aviso)}
+.fichas dt{max-width:48%;overflow-wrap:anywhere}
+.fichas dd{white-space:pre-line}
+details{padding-bottom:40px;overflow:auto}
+summary{cursor:pointer;font-weight:600;padding-block:12px;border-top:2px solid var(--tinta)}
+details table{width:100%;font:14px/1.6 var(--f-dato);text-align:left}
+details :is(th,td){border-bottom:1px solid var(--regla);padding:6px}
+@media(max-width:600px){
+  details table{font-size:12px}
+  details :is(thead,tbody){display:block}
+  details tr{display:grid;grid-template-columns:repeat(4,1fr);padding-block:6px;border-bottom:1px solid var(--regla)}
+  details :is(th,td){padding:3px;border:0}
+  details :is(th,td):last-child{grid-column:1/-1;color:var(--tinta-2)}
+  #diagnostico b{display:block}
+}

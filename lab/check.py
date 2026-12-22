@@ -59,6 +59,25 @@ assert data["model"].startswith("Raspberry Pi")
 assert data["os"] and data["kernel"] == os.uname().release
 assert data["cpu_times"]["total"] > 0
 assert data["swap"] is not None and data["zram"] is not None
+assert isinstance(data["interfaces"], list), data["interfaces"]
+assert data["services"].get("confitura.service") == "active", data["services"]
+print("LAB_MONITOR", data["services"], data["alerts"])
+if stage == "setup" and "systemd.unit=confitura-lab.service" in Path("/proc/cmdline").read_text():
+    # La interfaz solo existe en el invitado y carece de salida al exterior.
+    if subprocess.run(["ip", "link", "add", "lab0", "type", "dummy"]).returncode == 0:
+        subprocess.run(["ip", "addr", "add", "192.0.2.1/24", "dev", "lab0"], check=True)
+        for state in ("up", "down"):
+            subprocess.run(["ip", "link", "set", "lab0", state], check=True)
+            links = json.loads(call("/api/v1/system"))["interfaces"]
+            link = next(item for item in links if item["name"] == "lab0")
+            assert link["up"] == (state == "up"), link
+            if state == "up":
+                assert "192.0.2.1" in link["addresses"]
+                assert link["rx"] is not None and link["tx"] is not None
+        subprocess.run(["ip", "link", "delete", "lab0"], check=True)
+        print("LAB_LINK up down")
+    else:
+        print("LAB_LINK skipped (dummy unavailable)")
 print("LAB_HARDWARE", data["model"], data["kernel"], data["temperature_c"])
 print("LAB_OK", stage, data["memory"]["total_bytes"] // 1024, "KiB")
 call("/api/v1/auth/logout", {})
