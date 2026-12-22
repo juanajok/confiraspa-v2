@@ -11,7 +11,7 @@ profile=${1:-pi3-1}
 umask 077
 exec 8>base.lock
 flock -n -s 8 || { echo 'Se está preparando la imagen.' >&2; exit 1; }
-for file in deploy/{install.sh,confitura.service} src/confitura/{__init__,server,system}.py web/{panel.html,panel.css,panel.js,horizonte.css}; do
+for file in deploy/{install.sh,confitura.service} src/confitura/{__init__,server,system,storage}.py web/{panel.html,panel.css,panel.js,horizonte.css}; do
     if ! cmp -s "$repo/$file" "payload/$file"; then
         echo "La imagen no contiene la versión actual de $file. Ejecuta bash lab/build.sh." >&2
         exit 1

@@ -41,6 +41,7 @@ pid = subprocess.check_output(["systemctl", "show", "-p", "MainPID", "--value",
                                "confitura.service"], text=True).strip()
 assert os.stat("/proc/" + pid).st_uid != 0
 call("/api/v1/system", expected=401)
+call("/api/v1/storage", expected=401)
 session = json.loads(call("/api/v1/auth/session"))
 password = Path("/lab/password")
 if stage == "setup":
@@ -53,6 +54,9 @@ else:
     assert not session["setup"]
     call("/api/v1/auth/login", {"password": password.read_text()})
 data = json.loads(call("/api/v1/system"))
+disks = json.loads(call("/api/v1/storage"))["disks"]
+assert disks and any(d["system"] and d["protected"] for d in disks), disks
+print("LAB_STORAGE", [(d["name"], d["transport"], d["system"]) for d in disks])
 assert data["memory"]["total_bytes"] > 0 and data["root_disk"]["total_bytes"] > 0
 assert data["uptime_seconds"] >= 0
 assert data["model"].startswith("Raspberry Pi")
@@ -82,3 +86,4 @@ print("LAB_HARDWARE", data["model"], data["kernel"], data["temperature_c"])
 print("LAB_OK", stage, data["memory"]["total_bytes"] // 1024, "KiB")
 call("/api/v1/auth/logout", {})
 call("/api/v1/system", expected=401)
+call("/api/v1/storage", expected=401)

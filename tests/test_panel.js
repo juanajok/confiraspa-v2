@@ -99,6 +99,23 @@ async function test() {
   sample.interfaces[0].up = true;
   for (let i = 0; i < 61; i++) await send();
   assert.equal(ui.historial.childElementCount, 60);
+  const drive = {id: 'serial:123', name: 'sda', transport: 'usb', size_bytes: 2**30,
+    smart: 'unknown', volumes: []};
+  async function scan(disks) {
+    replies.push([200, {disks}]);
+    await ui.consultarDiscos.onclick();
+    assert.equal(calls.at(-1).url, '/api/v1/storage');
+  }
+  await scan([drive]);
+  assert.equal(ui.discos.childElementCount, 1);
+  await scan(null);
+  assert.match(ui.lecturaDiscos.textContent, /fallida/);
+  assert.equal(ui.discos.childElementCount, 1);
+  await scan([]);
+  assert.match(ui.discos.children[0].textContent, /Desconectado/);
+  await scan([{...drive, name: 'sdb'}]);
+  assert.equal(ui.discos.childElementCount, 1);
+  assert.match(ui.discos.children[0].children[0].textContent, /sdb/);
   const stamp = ui.parte.textContent;
   replies.push([503]);
   await poll();
@@ -112,6 +129,7 @@ async function test() {
   await poll();
   assert.equal(ui.estado.hidden, true);
   assert.equal(ui.historial.childElementCount, 0);
+  assert.equal(ui.discos.childElementCount, 0);
   assert.equal(ui.interfaces.childElementCount, 0);
   assert.equal(ui.ram.textContent, '');
   assert.equal(ui.modelo.textContent, '');
