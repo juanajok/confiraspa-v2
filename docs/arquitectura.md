@@ -42,7 +42,7 @@ El flujo por SSH tiene prioridad sobre la preparación de tarjetas con cloud-ini
 | `swap` | `total_bytes` y `available_bytes` de `/proc/meminfo` |
 | `zram` | `total_bytes` y `used_bytes` de los dispositivos ZRAM activos en `/proc/swaps` |
 | `interfaces`, `sample_seconds` | `ip -j -s address show` y reloj monotónico del servidor. Cada interfaz incluye índice, nombre, enlace, direcciones y contadores de bytes recibidos y enviados |
-| `services` | Estado de servicios y temporizadores consultados con `systemctl show` |
+| `services` | Estado de servicios y temporizadores consultados con `systemctl list-units --all --output=json` y los archivos de unidades instaladas |
 | `alerts` | Alarma de baja tensión de hwmon y estado de limitación térmica de CPU en sysfs |
 
 El navegador calcula el porcentaje de uso de CPU entre dos lecturas válidas. Reinicia la medición tras una desconexión o un cambio de sesión. El valor cero de swap indica que está inactiva. La capacidad de intercambio de ZRAM ya está incluida en el total de swap.

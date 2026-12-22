@@ -1,3 +1,4 @@
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -115,12 +116,14 @@ class SystemTests(unittest.TestCase):
     def test_services(self, command):
         from confitura.system import _services
         self.write("var/lib/confitura/stopped-services", "smbd.service\nsonarr.service\n")
-        command.return_value = "\n\n".join(
-            f"Id={unit}.service\nActiveState={active}\nLoadState={load}"
+        self.write("usr/lib/systemd/system/transmission-daemon.service", "[Unit]")
+        command.return_value = json.dumps([
+            {"unit": unit + ".service", "active": active, "load": load}
             for unit, active, load in [
                 ("smbd", "inactive", "loaded"), ("sonarr", "failed", "loaded"),
                 ("confitura", "active", "loaded"), ("ssh", "inactive", "loaded"),
-                ("radarr", "inactive", "not-found")])
+                ("plexmediaserver", "activating", "loaded"),
+                ("radarr", "inactive", "not-found")]])
         result = _services(self.proc)
         self.assertEqual(result["smbd.service"], "stopped")
         self.assertEqual(result["ssh.service"], "inactive")
@@ -128,6 +131,16 @@ class SystemTests(unittest.TestCase):
         self.assertEqual(result["confitura.service"], "active")
         self.assertEqual(result["plexmediaserver.service"], "unknown")
         self.assertNotIn("radarr.service", result)
+        self.assertEqual(result["transmission-daemon.service"], "inactive")
+        command.assert_called_once()
+
+    @patch("confitura.system._read_command")
+    def test_unavailable_systemd(self, command):
+        from confitura.system import _services
+        self.write("usr/lib/systemd/system/ssh.service", "[Unit]")
+        for output in ("", "[]", "invalid", "[{}]"):
+            command.return_value = output
+            self.assertEqual(_services(self.proc)["ssh.service"], "unknown")
 
     def test_alerts(self):
         from confitura.system import _alerts
