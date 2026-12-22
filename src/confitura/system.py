@@ -196,23 +196,38 @@ UNITS = ("confitura.service", "ssh.service", "smbd.service", "plexmediaserver.se
 
 def _services(root):
     stopped = set((_text(root / "var/lib/confitura/stopped-services") or "").splitlines())
-    output = _read_command("/usr/bin/systemctl", "show", "--no-pager",
-                           "--property=Id,LoadState,ActiveState", *UNITS)
-    states = dict.fromkeys(UNITS, "unknown")
-    for block in output.strip().split("\n\n"):
-        props = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
-        name = props.get("Id")
-        if name not in states:
+    # Una sola consulta al gestor evita cargar cada unidad ausente por D-Bus.
+    output = _read_command("/usr/bin/systemctl", "list-units", "--all", "--no-pager",
+                           "--output=json", *UNITS)
+    try:
+        rows = json.loads(output)
+        if not isinstance(rows, list) or not rows:
+            return dict.fromkeys(UNITS, "unknown")
+        loaded = {item["unit"]: item for item in rows}
+    except (ValueError, KeyError, TypeError):
+        return dict.fromkeys(UNITS, "unknown")
+
+    states = {}
+    for name in UNITS:
+        unit = loaded.get(name)
+        if unit is None:
+            # Una unidad instalada e inactiva puede haberse descargado de memoria.
+            if not any((root / directory / name).is_file()
+                       for directory in ("etc/systemd/system", "run/systemd/system",
+                                         "usr/local/lib/systemd/system", "usr/lib/systemd/system")):
+                continue
+            active = "inactive"
+        elif unit.get("active") == "failed":
+            active = "failed"
+        elif unit.get("load") == "not-found":
             continue
-        load = props.get("LoadState")
-        active = props.get("ActiveState")
-        if active == "failed":
-            states[name] = "failed"
-        elif load == "not-found":
-            del states[name]
-        elif load == "loaded" and active in ("active", "inactive"):
-            states[name] = ("stopped" if active == "inactive" and name in stopped
-                            and name.endswith(".service") else active)
+        elif unit.get("load") == "loaded" and unit.get("active") in ("active", "inactive"):
+            active = unit["active"]
+        else:
+            active = "unknown"
+        if active == "inactive" and name in stopped and name.endswith(".service"):
+            active = "stopped"
+        states[name] = active
     return states
 
 
