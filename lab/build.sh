@@ -13,7 +13,7 @@ export LD_LIBRARY_PATH="$PWD/tools/usr/lib/x86_64-linux-gnu"
 export PATH="$PWD/tools/usr/bin:$PATH"
 mkdir -p payload/{web,src/confitura,deploy,debs}
 cp "$repo"/web/{panel.html,panel.js,panel.css,horizonte.css} payload/web/
-cp "$repo"/src/confitura/{__init__,server,system,storage}.py payload/src/confitura/
+cp "$repo"/src/confitura/{__init__,server,system,storage,mounts}.py payload/src/confitura/
 cp "$repo"/deploy/{install.sh,confitura.service} payload/deploy/
 cp "$repo"/lab/{check.py,guest.sh} payload/
 cp debs/python3*.deb payload/debs/
@@ -22,6 +22,7 @@ date +%s >payload/epoch
 (cd payload/debs && dpkg-scanpackages . /dev/null >Packages && chmod 644 Packages)
 echo 'deb [trusted=yes] file:/lab/debs ./' >source
 echo 'proc /proc proc defaults 0 0' >fstab
+chmod 644 fstab # Como en Raspberry Pi OS. El panel lo lee sin root.
 : >empty-id
 dd if="$image" of=root bs=1M skip=520 status=none
 {

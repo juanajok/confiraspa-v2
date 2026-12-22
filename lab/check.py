@@ -42,6 +42,11 @@ pid = subprocess.check_output(["systemctl", "show", "-p", "MainPID", "--value",
 assert os.stat("/proc/" + pid).st_uid != 0
 call("/api/v1/system", expected=401)
 call("/api/v1/storage", expected=401)
+call("/api/v1/storage/plan", {"roles": {}}, 401)
+if stage != "repeat":
+    # El arranque de ensayo omite el disparo inicial de udev, que publica los UUID.
+    subprocess.run(["udevadm", "trigger", "--subsystem-match=block", "--action=add"], check=True)
+    subprocess.run(["udevadm", "settle"], check=True)
 session = json.loads(call("/api/v1/auth/session"))
 password = Path("/lab/password")
 if stage == "setup":
@@ -57,6 +62,33 @@ data = json.loads(call("/api/v1/system"))
 disks = json.loads(call("/api/v1/storage"))["disks"]
 assert disks and any(d["system"] and d["protected"] for d in disks), disks
 print("LAB_STORAGE", [(d["name"], d["transport"], d["system"]) for d in disks])
+before = Path("/etc/fstab").read_text()
+system = next(d for d in disks if d["system"])
+root = next(v for v in system["volumes"] if "/" in v["mounts"])
+assert root["unavailable"], root
+if root["uuid"]:
+    choice = {"uuid": root["uuid"], "disk": system["id"] or "?"}
+    assert json.loads(call("/api/v1/storage/plan", {"roles": {"library": choice}}))["errors"]
+extra = next((d for d in disks if d["id"] == "serial:lab-data"), None)
+if extra:
+    volume, = extra["volumes"]
+    assert volume["unavailable"] is None, extra
+    choice = {"uuid": volume["uuid"], "disk": extra["id"]}
+    result = json.loads(call("/api/v1/storage/plan", {"roles": {"library": choice}}))
+    assert not result["errors"] and len(result["changes"]) == 1, result
+    # Comprueba que mount acepta la línea propuesta. fstab real no cambia.
+    tab = Path("/run/lab-fstab")
+    tab.write_text(result["changes"][0][2:] + "\n")
+    os.makedirs("/media/Biblioteca", exist_ok=True)
+    os.chmod("/media/Biblioteca", 0o755)  # El panel debe poder comprobar que está vacía.
+    subprocess.run(["mount", "-T", str(tab), "/media/Biblioteca"], check=True)
+    mounted = json.loads(call("/api/v1/storage/plan", {"roles": {"library": choice}}))
+    subprocess.run(["umount", "/media/Biblioteca"], check=True)
+    assert not mounted["errors"], mounted
+    print("LAB_PLAN", result["changes"][0])
+else:
+    print("LAB_PLAN skipped (no data disk)")
+assert Path("/etc/fstab").read_text() == before
 assert data["memory"]["total_bytes"] > 0 and data["root_disk"]["total_bytes"] > 0
 assert data["uptime_seconds"] >= 0
 assert data["model"].startswith("Raspberry Pi")

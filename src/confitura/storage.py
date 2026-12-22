@@ -9,7 +9,7 @@ from pathlib import Path
 UDISKS = "org.freedesktop.UDisks2"
 # En una Pi el arranque puede estar en la SD y la raíz en otro disco.
 BOOT = {"/boot", "/boot/firmware"}
-COLUMNS = "NAME,KNAME,TYPE,SIZE,TRAN,SERIAL,WWN,PARTUUID,UUID,FSTYPE,MOUNTPOINTS,MAJ:MIN,FSUSED"
+COLUMNS = "NAME,KNAME,TYPE,SIZE,TRAN,SERIAL,WWN,PARTUUID,UUID,LABEL,FSTYPE,MOUNTPOINTS,MAJ:MIN,FSUSED"
 
 
 def _query(*args):
@@ -96,6 +96,7 @@ def _inventory(nodes, root, smart, sys):
                 continue
             volumes.append({"name": node["kname"], "type": node["type"],
                             "partuuid": node.get("partuuid"), "uuid": node.get("uuid"),
+                            "label": node.get("label"),
                             "filesystem": node.get("fstype"), "mounts": mounts,
                             "size_bytes": node["size"], "used_bytes": node.get("fsused")})
         disks.append({"name": disk["kname"], "transport": kind, "id": identity,
