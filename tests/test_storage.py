@@ -56,6 +56,17 @@ class StorageTests(unittest.TestCase):
         self.assertTrue(usb["system"])
         self.assertTrue(usb["protected"])
 
+    def test_boot_on_another_disk(self):
+        self.sd["children"][0]["mountpoints"] = ["/boot/firmware"]
+        self.usb["mountpoints"] = ["/"]
+        sd, usb, nvme = _inventory([self.sd, self.usb, self.nvme], "8:0", {}, self.sys)
+        self.assertTrue(sd["system"] and sd["protected"])
+        self.assertTrue(usb["system"])
+        self.assertFalse(nvme["protected"])
+        # Encontrar el arranque no equivale a haber localizado la raíz.
+        _, nvme = _inventory([self.sd, self.nvme], "8:0", {}, self.sys)
+        self.assertTrue(nvme["protected"])
+
     @patch("confitura.storage._query", return_value=None)
     def test_failed_query_is_not_an_empty_list(self, _query):
         self.assertIsNone(inventory())

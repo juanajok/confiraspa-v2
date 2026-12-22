@@ -7,6 +7,8 @@ from collections import Counter
 from pathlib import Path
 
 UDISKS = "org.freedesktop.UDisks2"
+# En una Pi el arranque puede estar en la SD y la raíz en otro disco.
+BOOT = {"/boot", "/boot/firmware"}
 COLUMNS = "NAME,KNAME,TYPE,SIZE,TRAN,SERIAL,WWN,PARTUUID,UUID,FSTYPE,MOUNTPOINTS,MAJ:MIN,FSUSED"
 
 
@@ -76,6 +78,7 @@ def _identity(disk, sys):
 
 def _inventory(nodes, root, smart, sys):
     disks = []
+    found_root = False
     for disk in nodes:
         if disk["type"] != "disk" or disk["kname"].startswith("zram"):
             continue
@@ -86,6 +89,8 @@ def _inventory(nodes, root, smart, sys):
         for node in _tree(disk):
             mounts = [path for path in node["mountpoints"] if path]
             if node["maj:min"] == root or "/" in mounts:
+                system = found_root = True
+            elif BOOT.intersection(mounts):
                 system = True
             if node is disk and not mounts and not node.get("fstype"):
                 continue
@@ -97,7 +102,6 @@ def _inventory(nodes, root, smart, sys):
                       "size_bytes": disk["size"], "volumes": volumes, "system": system,
                       "smart": smart.get(os.makedev(major, minor), "unknown")})
     counts = Counter(d["id"] for d in disks)
-    found_root = any(d["system"] for d in disks)
     for disk in disks:
         if counts[disk["id"]] > 1:
             disk["id"] = None
