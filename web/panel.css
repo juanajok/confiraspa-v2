@@ -54,3 +54,7 @@ details :is(th,td){border-bottom:1px solid var(--regla);padding:6px}
   details :is(th,td):last-child{grid-column:1/-1;color:var(--tinta-2)}
   #diagnostico b{display:block}
 }
+.almacen{padding-top:24px;border-top:2px solid var(--tinta)}
+.almacen p{margin-block:12px;overflow-wrap:anywhere}
+.almacen .fichas{padding-top:12px}
+.almacen h3{border-bottom:1px solid var(--tinta);padding-bottom:10px}

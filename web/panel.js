@@ -33,6 +33,9 @@ function showForm(first) {
     : 'Usa la contraseña de administración de Confitura.';
   ui.entrar.textContent = first ? 'Crear cuenta y entrar' : 'Entrar';
   previous = null;
+  knownDisks.clear();
+  ui.discos.replaceChildren();
+  ui.lecturaDiscos.textContent = '';
   networkSample = null;
   ui.diagnostico.hidden = true;
   bands.forEach((_, i) => band(i, '', ''));
@@ -189,6 +192,58 @@ async function refresh() {
   diagnose(data);
 }
 
+const knownDisks = new Map();
+const types = {sd: 'SD / microSD', mmc: 'MMC', usb: 'USB', nvme: 'NVMe', other: 'Disco'};
+const smartLabels = {unknown: 'Sin datos', unsupported: 'No compatible',
+  disabled: 'Desactivado', available: 'Datos disponibles'};
+
+async function readDisks() {
+  ui.lecturaDiscos.textContent = 'Consultando discos…';
+  let disks;
+  try {
+    ({disks} = await api('storage'));
+  } finally {
+    if (!disks) ui.lecturaDiscos.textContent = 'Consulta fallida. Los datos anteriores pueden estar desactualizados.';
+  }
+  if (!disks) return;
+  ui.discos.replaceChildren();
+  const current = new Set(disks.map(disk => disk.id));
+  for (const disk of disks) {
+    const card = document.createElement('section');
+    const title = document.createElement('h3');
+    const list = document.createElement('dl');
+    title.textContent = (types[disk.transport] || disk.transport) + ' · ' + disk.name;
+    card.append(title, list);
+    ui.discos.append(card);
+    row(list, 'Capacidad', disk.size_bytes == null ? 'Sin datos' : size(disk.size_bytes));
+    row(list, 'Identificador', disk.id || 'Sin identificar');
+    if (disk.protected) row(list, 'Protección', disk.system ? 'Disco del sistema' : 'Identificación incompleta');
+    row(list, 'SMART', smartLabels[disk.smart] || 'Sin datos');
+    for (const v of disk.volumes) {
+      const usage = v.used_bytes == null ? 'Uso sin datos' : size(v.used_bytes) + ' en uso';
+      row(list, v.name, [v.filesystem, v.size_bytes == null ? null : size(v.size_bytes),
+        v.partuuid && 'PARTUUID ' + v.partuuid, v.uuid && 'UUID ' + v.uuid,
+        v.mounts.join(' · ') || 'Sin montar', usage].filter(Boolean).join('\n'));
+    }
+    if (!disk.volumes.length) row(list, 'Volúmenes', 'Sin detectar');
+    if (disk.id) {
+      knownDisks.delete(disk.id);
+      knownDisks.set(disk.id, title.textContent);
+      if (knownDisks.size > 64) knownDisks.delete(knownDisks.keys().next().value);
+    }
+  }
+  // Una consulta incompleta no demuestra que haya desaparecido un disco.
+  if (!current.has(null)) {
+    for (const [id, label] of knownDisks) {
+      if (current.has(id)) continue;
+      const note = document.createElement('p');
+      note.textContent = 'Desconectado · ' + label + ' · ' + id;
+      ui.discos.append(note);
+    }
+  }
+  ui.lecturaDiscos.textContent = new Date().toLocaleTimeString('es') + ' · Discos detectados · ' + disks.length;
+}
+
 async function start() {
   const session = await api('auth/session');
   if (session.authenticated) await refresh();
@@ -199,7 +254,7 @@ async function run(action) {
   if (busy) return;
   busy = true;
   clearTimeout(timer);
-  ui.entrar.disabled = ui.actualizar.disabled = ui.salir.disabled = true;
+  ui.consultarDiscos.disabled = ui.entrar.disabled = ui.actualizar.disabled = ui.salir.disabled = true;
   try {
     await action();
     ui.aviso.textContent = '';
@@ -210,7 +265,7 @@ async function run(action) {
       bands.forEach((_, i) => band(i, 'unknown', 'Sin conexión'));
       ui.alarmas.textContent = '';
     }
-    if (error.message === '401' && action === refresh) {
+    if (error.message === '401' && (action === refresh || action === readDisks)) {
       showForm(false);
       ui.aviso.textContent = 'Tu sesión ha caducado.';
     } else if (error.message === '401') {
@@ -224,7 +279,7 @@ async function run(action) {
     }
   } finally {
     busy = false;
-    ui.entrar.disabled = ui.actualizar.disabled = ui.salir.disabled = false;
+    ui.consultarDiscos.disabled = ui.entrar.disabled = ui.actualizar.disabled = ui.salir.disabled = false;
     if (!ui.estado.hidden) timer = setTimeout(() => run(refresh), 15000);
   }
 }
@@ -239,6 +294,7 @@ ui.acceso.onsubmit = event => {
     await refresh();
   });
 };
+ui.consultarDiscos.onclick = () => run(readDisks);
 ui.salir.onclick = () => run(async () => {
   await api('auth/logout', {});
   showForm(false);

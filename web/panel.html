@@ -105,6 +105,13 @@
         <p>La swap total incluye la parte de ZRAM que se usa como intercambio.</p>
       </section>
     </div>
+    <section class="almacen">
+      <h2>Almacenamiento</h2>
+      <p>Consulta de solo lectura. SMART indica si hay datos disponibles sobre el disco.</p>
+      <button class="btn sec" id="consultarDiscos">Consultar discos</button>
+      <p role="status" id="lecturaDiscos"></p>
+      <div id="discos" class="fichas"></div>
+    </section>
     <details>
       <summary>Historial de esta pestaña · últimas 60 lecturas</summary>
       <table><thead><tr><th>Hora</th><th>CPU</th><th>RAM</th><th>Temp.</th><th>Avisos</th></tr></thead>

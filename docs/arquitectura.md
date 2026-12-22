@@ -64,6 +64,15 @@ El tráfico medio requiere dos lecturas del mismo índice y nombre con enlace y 
 
 El [panel de lectura](instalacion.md) implementa los tres primeros pasos. La API ofrece `GET /api/v1/auth/session` para identificar el estado del alta. Los POST de `setup`, `login` y `logout` bajo `/api/v1/auth/` requieren JSON, origen HTTPS coincidente y la cabecera `X-Confitura: 1`. No se habilita CORS. El servicio usa aiohttp del sistema para servir HTTP y gestionar peticiones sin un proceso adicional.
 
+## Inventario de almacenamiento
+
+«Consultar discos» solicita `GET /api/v1/storage` con sesión. La lectura se hace bajo demanda para evitar consultas innecesarias cada 15 segundos. El campo `disks` contiene una lista de discos, vacía si no se detecta ninguno. Si falla la consulta vale `null` y la pestaña conserva el resultado anterior con un aviso.
+
+- `lsblk` de util-linux devuelve capacidades en bytes, volúmenes anidados, puntos de montaje y uso disponible. El panel prioriza WWN y recurre al número de serie o al CID de la tarjeta SD. Las particiones muestran PARTUUID y UUID cuando están disponibles.
+- Un identificador duplicado o ausente se considera ambiguo. El navegador recuerda hasta 64 identificadores en la pestaña y señala las desconexiones al volver a consultar. Un cambio de nombre del dispositivo conserva la identidad. Una lectura ambigua impide confirmar nuevas desconexiones.
+- Se protegen los discos que contengan la raíz, incluso detrás de otras capas, comparando el número de dispositivo y el montaje de `/`. Si la raíz no se puede localizar, todos se muestran protegidos. Esta marca es informativa. La API solo permite consultar y cualquier futuro ejecutor deberá repetir la identificación antes de escribir.
+- SMART usa las propiedades [ATA](https://storaged.org/doc/udisks2-api/latest/gdbus-org.freedesktop.UDisks2.Drive.Ata.html) y [NVMe](https://storaged.org/doc/udisks2-api/latest/gdbus-org.freedesktop.UDisks2.NVMe.Controller.html) de UDisks2 si ya está activo. «Datos disponibles» significa que existe una lectura previa. La salud del disco queda sin evaluar. La imagen Lite puede mostrar «Sin datos». El panel no inicia el servicio ni solicita pruebas físicas.
+
 ## Condiciones para conectar las piezas
 
 - **Catálogo.** Horizonte simula Radarr por separado y rclone como aplicación. Forge agrupa servicios en `arr_suite` y modela destinos de copias aparte. Hay que resolver esas diferencias y probar que una selección vacía sigue vacía al compilar antes de habilitar «Aplicar».

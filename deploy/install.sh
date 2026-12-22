@@ -6,7 +6,7 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 dest=/opt/confitura
 config=/etc/confitura
 unit=/etc/systemd/system/confitura.service
-files=(src/confitura/{__init__,server,system}.py web/{panel.html,horizonte.css,panel.css,panel.js} deploy/confitura.service)
+files=(src/confitura/{__init__,server,system,storage}.py web/{panel.html,horizonte.css,panel.css,panel.js} deploy/confitura.service)
 for file in "${files[@]}"; do
     [[ -s "$file" ]] || { printf 'Falta %s\n' "$file" >&2; exit 1; }
 done
@@ -51,7 +51,7 @@ u confitura-panel - "Panel Confitura" /nonexistent /usr/sbin/nologin
 USERS
 touch "$config/panel-user"
 install -d -m 0755 "$dest" "$dest/confitura" "$dest/web"
-install -m 0644 src/confitura/{__init__,server,system}.py "$dest/confitura/"
+install -m 0644 src/confitura/{__init__,server,system,storage}.py "$dest/confitura/"
 install -m 0644 web/{panel.html,horizonte.css,panel.css,panel.js} "$dest/web/"
 install -m 0644 deploy/confitura.service "$unit"
 umask 077
