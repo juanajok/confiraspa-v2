@@ -1,4 +1,5 @@
 """Se ejecuta únicamente dentro de la imagen de ensayo."""
+import errno
 import json
 import os
 import re
@@ -113,7 +114,8 @@ def check_sandbox():
     print("LAB_SANDBOX immutable etc mount interrupted")
 
 
-LIBRARY = Path("/media/Biblioteca")
+LIBRARY, DOWNLOADS = Path("/media/Biblioteca"), Path("/media/Descargas")
+SHARED = Path("/srv/confitura/datos")
 RUN_UNITS = Path("/run/systemd/system")
 OVERRIDE = RUN_UNITS / "media-Biblioteca.mount.d" / "lab.conf"
 
@@ -159,13 +161,14 @@ def slow_mount():
     override("[Unit]\nRequires=lab-slow.service\nAfter=lab-slow.service\n")
 
 
-def assert_protected():
-    assert not os.path.ismount(LIBRARY)
-    try:
-        (LIBRARY / "en-la-sd").touch()
-        raise AssertionError("La carpeta admite archivos sin el disco")
-    except PermissionError:
-        pass
+def assert_protected(*folders):
+    for folder in folders or [LIBRARY]:
+        assert not os.path.ismount(folder), folder
+        try:
+            (folder / "en-la-sd").touch()
+            raise AssertionError("La carpeta admite archivos sin el disco")
+        except PermissionError:
+            pass
 
 
 def check_apply(roles):
@@ -206,6 +209,50 @@ def check_apply(roles):
     print("LAB_APPLY killed and completed")
 
 
+def check_shared(library, roles):
+    """Pasa el disco de Biblioteca a compartido. Debe quedar así para el resto del ensayo."""
+    fstab = Path("/etc/fstab")
+    before = fstab.read_text()
+    result = json.loads(call("/api/v1/storage/plan", {"roles": roles}))
+    assert "Muévelos" in " ".join(result["errors"]), result
+    (LIBRARY / "Biblioteca").mkdir()
+    (LIBRARY / "dato").rename(LIBRARY / "Biblioteca/dato")
+    job = follow(request_change(roles))
+    assert outcome(job) == ("succeeded", None, "not_needed"), job
+    folders = [SHARED, LIBRARY, DOWNLOADS]
+    for folder in folders:
+        flags = os.statvfs(folder).f_flag
+        assert os.path.ismount(folder) and flags & os.ST_NOSUID and flags & os.ST_NODEV, folder
+    assert (LIBRARY / "dato").read_text() == "dato"
+    print("LAB_SHARED mounted")
+    (DOWNLOADS / "descarga").write_text("x")
+    os.link(SHARED / "Descargas/descarga", SHARED / "Biblioteca/enlace")
+    assert (LIBRARY / "enlace").stat().st_nlink == 2
+    try:
+        os.link(DOWNLOADS / "descarga", LIBRARY / "otro")
+        raise AssertionError("El enlace entre las rutas de /media debía fallar")
+    except OSError as error:
+        assert error.errno == errno.EXDEV, error
+    print("LAB_SHARED hard links")
+    applied = fstab.read_text()
+    with open(LIBRARY / "enlace"):
+        job = follow(request_change({}))
+        assert outcome(job) == ("failed", "disk_busy", "restored"), job
+    assert fstab.read_text() == applied and all(map(os.path.ismount, folders))
+    print("LAB_SHARED busy disk restored")
+    job = follow(request_change(library))
+    assert outcome(job) == ("succeeded", None, "not_needed"), job
+    assert (LIBRARY / "dato").exists() and os.path.ismount(SHARED)
+    assert_protected(DOWNLOADS)
+    job = follow(request_change({}))
+    assert outcome(job) == ("succeeded", None, "not_needed"), job
+    assert_protected(*folders)
+    assert fstab.read_text() != before
+    job = follow(request_change(roles))
+    assert outcome(job) == ("succeeded", None, "not_needed"), job
+    print("LAB_SHARED one role removed, all removed and mounted again")
+
+
 def cut_power(roles):
     """Deja un cambio a medias y corta la máquina sin sincronizar los discos."""
     job = follow(request_change({}))
@@ -224,25 +271,27 @@ def check_after_cut(roles):
     job = follow(job["id"])
     assert outcome(job) == ("succeeded", None, "not_needed"), job
     assert (LIBRARY / "dato").read_text() == "dato"
+    assert all(map(os.path.ismount, (SHARED, LIBRARY, DOWNLOADS)))
     print("LAB_APPLY power cut completed")
     # Desconecta el disco. La carpeta de la SD debe seguir protegida.
     device = Path("/sys/block/" + extra["name"] + "/device").resolve().name
     driver = Path("/sys/bus/virtio/drivers/virtio_blk")
     (driver / "unbind").write_text(device)
     for _ in range(60):
-        if not os.path.ismount(LIBRARY):
+        if not any(map(os.path.ismount, (SHARED, LIBRARY, DOWNLOADS))):
             break
         time.sleep(1)
-    assert_protected()
+    assert_protected(SHARED, LIBRARY, DOWNLOADS)
     data = json.loads(call("/api/v1/storage"))
     assert data["assigned"]["library"]["disk"] is None, data
     print("LAB_APPLY missing disk protected")
     (driver / "bind").write_text(device)
     subprocess.run(["udevadm", "settle"], check=True)
-    if not os.path.ismount(LIBRARY):
+    print("LAB_SHARED after reconnecting:", [os.path.ismount(p) for p in (SHARED, LIBRARY, DOWNLOADS)])
+    if not all(map(os.path.ismount, (SHARED, LIBRARY, DOWNLOADS))):
         job = follow(request_change(roles))
         assert outcome(job) == ("succeeded", None, "not_needed"), job
-    assert os.path.ismount(LIBRARY)
+    assert (LIBRARY / "dato").exists() and os.path.ismount(DOWNLOADS)
     print("LAB_APPLY reconnected")
 
 
@@ -306,9 +355,11 @@ extra = next((d for d in disks if d["id"] == "serial:lab-data"), None)
 if extra:
     volume, = extra["volumes"]
     assert volume["unavailable"] is None, extra
-    choice = {"library": {"uuid": volume["uuid"], "disk": extra["id"]}}
+    single = {"library": {"uuid": volume["uuid"], "disk": extra["id"]}}
+    choice = {**single, "downloads": single["library"]}
     if stage == "setup":
-        check_apply(choice)
+        check_apply(single)
+        check_shared(single, choice)
     elif stage == "cut":
         cut_power(choice)
     elif stage == "reboot":

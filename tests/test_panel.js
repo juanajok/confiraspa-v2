@@ -140,6 +140,11 @@ async function test() {
   ui.library.onchange();
   assert.equal(ui.cambios.hidden, true);
   assert.equal(ui.aplicar.hidden, true);
+  ui.downloads.value = uuid;
+  await preview({mounts: [{role: 'shared', path: '/srv/confitura/datos', create: true}], changes: ['+ UUID=x']});
+  assert.deepEqual(Object.keys(JSON.parse(calls.at(-1).options.body).roles), ['library', 'downloads']);
+  assert.match(ui.resumenPlan.textContent, /compartido en \/srv\/confitura\/datos,/);
+  ui.downloads.value = '';
   await preview({errors: ['Biblioteca: Disco protegido.']});
   assert.match(ui.resumenPlan.textContent, /No se puede[^]*protegido/);
   assert.equal(ui.cambios.hidden, true);

@@ -1,6 +1,6 @@
 # Diseño del ejecutor
 
-Diseño para [#36](https://github.com/juanajok/confiraspa-v2/issues/36) y para la segunda parte de [#34](https://github.com/juanajok/confiraspa-v2/issues/34). **Las dos primeras entregas están implementadas**: el ejecutor y la aplicación de montajes. Compartir volumen y formatear están aprobados y pendientes. Amplía el paso «Aplicación» de la [arquitectura](arquitectura.md) y sustituye al [spike](../spike/README.md) como referencia.
+Diseño para [#36](https://github.com/juanajok/confiraspa-v2/issues/36) y para la segunda parte de [#34](https://github.com/juanajok/confiraspa-v2/issues/34). **Las tres primeras entregas están implementadas**: el ejecutor, la aplicación de montajes y el volumen compartido. Formatear está aprobado y pendiente. Amplía el paso «Aplicación» de la [arquitectura](arquitectura.md) y sustituye al [spike](../spike/README.md) como referencia.
 
 ## Decisiones tomadas
 
@@ -12,7 +12,7 @@ Diseño para [#36](https://github.com/juanajok/confiraspa-v2/issues/36) y para l
 
 ## Alcance
 
-La primera versión tiene una sola operación que modifica el equipo: aplicar los montajes que muestra la [vista previa](arquitectura.md#vista-previa-de-montajes). Compartir un volumen, formatear y gestionar aplicaciones llegan después, cada una con su propia revisión.
+La primera versión tiene una sola operación que modifica el equipo: aplicar los montajes que muestra la [vista previa](arquitectura.md#vista-previa-de-montajes), también con un volumen compartido. Formatear y gestionar aplicaciones llegan después, cada una con su propia revisión.
 
 Quedan fuera la ejecución de scripts de Confiraspa, los comandos libres y la edición de `.env`.
 
@@ -38,7 +38,7 @@ sudo confitura ────> confitura-executor.service   root, sin red
 
 | Ajuste | Motivo |
 | --- | --- |
-| `ProtectSystem=strict` con escritura en `/etc`, `/media`, `/run/lock` y su estado | `fstab` se sustituye con un cambio de nombre, que exige escribir en `/etc`. Los bloqueos compartidos están en `/run/lock`. |
+| `ProtectSystem=strict` con escritura en `/etc`, `/media`, `/srv`, `/run/lock` y su estado | `fstab` se sustituye con un cambio de nombre, que exige escribir en `/etc`. Los bloqueos compartidos están en `/run/lock`. |
 | Sin `CAP_SYS_ADMIN` | El ejecutor no monta. Pide a systemd que inicie `media-Biblioteca.mount`. Un montaje hecho dentro del aislamiento no se vería en el resto del equipo. |
 | `CAP_LINUX_IMMUTABLE` y `CAP_DAC_READ_SEARCH` | Proteger las carpetas de destino y comprobar si están vacías. |
 | `RestrictAddressFamilies=AF_UNIX` y `PrivateNetwork=yes` | No necesita red. |
@@ -147,7 +147,11 @@ El volumen se monta una sola vez:
 - **Enlaces duros.** Sonarr, Radarr y Transmission usarán directamente esas rutas. Así pueden enlazar una descarga en la biblioteca sin duplicarla.
 - **Compatibilidad.** `/media/Biblioteca` y `/media/Descargas` se mantienen como montajes `bind` para el resto de las aplicaciones. Entre ellas no funcionan los enlaces duros, aunque compartan disco: Linux responde [`EXDEV`](https://man7.org/linux/man-pages/man2/link.2.html). Ninguna aplicación que necesite enlazar debe recibir las rutas de `/media`.
 - **Catálogo.** Las rutas de estas aplicaciones dependerán de si el disco es compartido. Hay que resolverlo con [#35](https://github.com/juanajok/confiraspa-v2/issues/35) antes de instalarlas.
-- **Discos ya usados por una función.** Sus archivos están en la raíz del volumen y no aparecerían en la nueva carpeta. La vista previa rechazará el cambio hasta que el propietario los mueva. Confitura no moverá datos.
+- **Discos ya usados por una función.** Sus archivos están en la raíz del volumen y no aparecerían en la nueva carpeta. La vista previa rechaza el cambio hasta que el propietario los mueva. Si el disco no estaba montado, lo comprueba el ejecutor tras montarlo y deshace el cambio. Confitura no mueve datos.
+- **Carpetas del disco.** El ejecutor crea `Biblioteca` y `Descargas` si faltan y rechaza un enlace simbólico con ese nombre, que llevaría el montaje a otra carpeta del equipo. Si el cambio falla después, pueden quedar vacías en el disco. Al retirar una función no se borran. Si la raíz del disco no pertenece a root, el ejecutor no puede crearlas y hay que hacerlo antes a mano.
+- **Orden.** El volumen se monta antes que sus `bind` y se desmonta después. Si cambia el disco compartido, los `bind` se vuelven a montar aunque sus líneas sean iguales.
+- **Quitar una de las dos funciones.** El volumen sigue en `/srv/confitura/datos` y la otra función conserva su carpeta. Si se retiran las dos y después se asigna una sola, `/media` muestra la raíz del disco, con las dos carpetas dentro.
+- **Copias.** La vista previa rechaza cualquier volumen del mismo disco físico que Biblioteca o Descargas, aunque sea otra partición.
 
 ## Formatear
 
