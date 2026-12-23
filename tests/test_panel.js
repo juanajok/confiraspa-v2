@@ -216,7 +216,7 @@ async function test() {
     replies.push([status]);
     await ui.aplicar.onclick();
     assert.equal(ui.aplicar.hidden, false);
-    if (status === 409) assert.match(ui.aviso.textContent, /en curso/);
+    if (status === 409) assert.match(ui.avisoDiscos.textContent, /en curso/);
   }
   const saved = [{...drive, volumes: [volume]}];
   const job = {id: 'j1', operation: 'storage.apply', state: 'running', step: 'mount', finished_at: 1};
@@ -255,7 +255,7 @@ async function test() {
   replies.push([200, {errors: ['Disco protegido.']}]);
   await start.onclick();
   assert.equal(ui.formateo.hidden, true);
-  assert.match(ui.trabajo.textContent, /protegido/);
+  assert.match(ui.avisoDiscos.textContent, /protegido/);
   const offer = {errors: [], issued: 7, format_id: 'f1', disk: {...drive, model: 'WD', serial: 'ABC123', interrupted: false}};
   replies.push([200, offer]);
   await start.onclick();
@@ -268,7 +268,12 @@ async function test() {
   ui.claveFormateo.value = 'clave incorrecta';
   replies.push([403]);
   await ui.formateo.onsubmit({preventDefault() {}});
-  assert.match(ui.aviso.textContent, /Contraseña incorrecta/);
+  assert.match(ui.avisoDiscos.textContent, /Contraseña incorrecta/);
+  assert.equal(ui.aviso.textContent, '');
+  // La lectura automática no lo borra. Cancelar, sí.
+  replies.push([200, {}]);
+  await poll();
+  assert.match(ui.avisoDiscos.textContent, /Contraseña incorrecta/);
   assert.equal(ui.formateo.hidden, false);
   assert.equal(ui.claveFormateo.value, '');
   // Con el formateo en vuelo solo se puede salir, y la petición se conserva.
@@ -279,13 +284,16 @@ async function test() {
   await ui.actualizar.onclick();
   assert.equal(calls.length, inFlight);
   assert.equal(ui.cancelarFormateo.disabled, true);
+  assert.equal(start.disabled, true);
+  assert.equal(ui.avisoDiscos.textContent, '');
   replies.push([0]);
   await ui.salir.onclick();
   await erasing;
   assert.equal(ui.cancelarFormateo.disabled, false);
+  assert.equal(start.disabled, false);
   replies.push([0]);
   await ui.formateo.onsubmit({preventDefault() {}});
-  assert.match(ui.aviso.textContent, /no se hará dos veces/);
+  assert.match(ui.avisoDiscos.textContent, /no se hará dos veces/);
   ui.claveFormateo.value = 'clave correcta';
   const formatted = {id: 'j2', operation: 'storage.format', state: 'succeeded', finished_at: 1};
   replies.push([202, {job: formatted}], [200, {disks: [drive], assigned: {}}], [200, {jobs: [formatted]}]);
@@ -297,7 +305,11 @@ async function test() {
   assert.match(ui.trabajo.textContent, /Disco formateado/);
   replies.push([200, offer]);
   await start.onclick();
+  replies.push([0]);
+  await ui.formateo.onsubmit({preventDefault() {}});
+  assert.notEqual(ui.avisoDiscos.textContent, '');
   ui.cancelarFormateo.onclick();
+  assert.equal(ui.avisoDiscos.textContent, '');
   assert.equal(ui.formateo.hidden, true);
   // Tras recargar la página, la lectura periódica sigue un trabajo en marcha.
   await scan(saved, {}, [job]);
@@ -311,14 +323,14 @@ async function test() {
   const health = ui.b2.className;
   replies.push([500]);
   await ui.consultarDiscos.onclick();
-  assert.match(ui.aviso.textContent, /consulta de los discos/);
+  assert.match(ui.avisoDiscos.textContent, /consulta de los discos/);
   assert.equal(ui.b2.className, health);
   // Sin respuesta se conserva la petición; salir detiene el seguimiento.
   await scan(saved);
   await preview({changes: ['+ UUID=x'], plan_id: 'p2'});
   replies.push([0]);
   await ui.aplicar.onclick();
-  assert.match(ui.aviso.textContent, /no se aplicará dos veces/);
+  assert.match(ui.avisoDiscos.textContent, /no se aplicará dos veces/);
   replies.push([202, {job}], [0]);
   const leaving = ui.aplicar.onclick();
   await tick();
