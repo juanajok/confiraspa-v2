@@ -18,30 +18,65 @@ const elements = [...read('panel.html').matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)]
 const ui = Object.fromEntries(elements.map(el => [el.id, el]));
 const calls = [];
 const replies = [];
+const limits = [];
 let poll;
 let requests = 0;
 const browser = {
   document: {createElement: element, querySelectorAll: () => elements},
-  AbortSignal,
+  AbortSignal: {timeout() {
+    const limit = new AbortController();
+    limits.push(limit);
+    return limit.signal;
+  }},
   crypto: {randomUUID: () => 'peticion-' + ++requests},
+  AbortController,
   setTimeout(callback) { poll = callback; },
   clearTimeout() { poll = undefined; },
   async fetch(url, options) {
     calls.push({url, options});
-    const [status, data] = replies.shift();
+    const [status, data, wait] = replies.shift();
+    if (options.signal.aborted) throw new Error('AbortError');
+    if (wait) await new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(new Error('AbortError'))));
+    if (!status) throw new TypeError('Failed to fetch');
     return {ok: status < 300, status, json: async () => data};
   }
 };
+const alarms = () => ui.alarmas.children.map(item => item.textContent).join('\n');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 async function test() {
-  replies.push([200, {setup: true, authenticated: false}]);
+  // La Pi aún arranca: se explica y se reintenta sin intervención.
+  replies.push([0]);
   vm.runInNewContext(read('panel.js'), browser);
   await tick();
+  assert.match(ui.aviso.textContent, /arrancando/);
+  replies.push([200, {setup: true, authenticated: false}]);
+  await poll();
+  assert.equal(ui.aviso.textContent, '');
+  assert.equal(poll, undefined);
   assert.equal(ui.acceso.hidden, false);
   assert.equal(ui.codigo.required, true);
   ui.codigo.value = 'codigo';
   ui.clave.value = 'clave simulada';
+  for (const [status, message] of [[401, /no coincide/], [410, /caducado/], [429, /Espera un minuto/], [0, /no responde/]]) {
+    replies.push([status]);
+    ui.acceso.onsubmit({preventDefault() {}});
+    assert.equal(ui.entrar.textContent, 'Comprobando…');
+    assert.equal(ui.aviso.textContent, '');
+    await tick();
+    assert.match(ui.aviso.textContent, message);
+    assert.equal(ui.entrar.textContent, 'Crear cuenta y entrar');
+  }
+  replies.push([409]);
+  ui.acceso.onsubmit({preventDefault() {}});
+  await tick();
+  assert.match(ui.aviso.textContent, /ya está creada/);
+  assert.equal(ui.alta.hidden, true);
+  replies.push([409]);
+  ui.acceso.onsubmit({preventDefault() {}});
+  await tick();
+  assert.equal(ui.alta.hidden, false);
+  calls.length = 1;
   replies.push([200, {}], [200, {
     hostname: 'pi.local', uptime_seconds: 90000,
     model: 'Pi 4', cpu_times: {total: 120, idle: 20},
@@ -81,7 +116,8 @@ async function test() {
   const traffic = () => ui.interfaces.children[0].children[1].textContent;
   await send();
   assert.match(traffic(), /Midiendo/);
-  assert.match(ui.alarmas.textContent, /80 °C.*Baja tensión.*Frecuencia/);
+  assert.match(alarms(), /80 °C[^]*cargador oficial[^]*ventilación[^]*actualizaciones[^]*apt-daily\.timer/);
+  assert.doesNotMatch(alarms(), /Samba/);
   assert.equal(ui.b1.className, 'warn');
   assert.equal(ui.b2.className, 'ok');
   assert.equal(ui.b3.className, 'ok');
@@ -190,6 +226,12 @@ async function test() {
   assert.deepEqual(calls.at(-1).options.body, calls.at(-2).options.body);
   assert.match(ui.trabajo.textContent, /montando/);
   assert.equal(ui.previsualizar.disabled, true);
+  assert.ok(!ui.salir.disabled);
+  // Vence el límite de la primera petición y se pulsa otro botón: el seguimiento continúa.
+  limits.at(-1).abort();
+  const sent = calls.length;
+  await ui.actualizar.onclick();
+  assert.equal(calls.length, sent);
   const done = {...job, state: 'succeeded'};
   replies.push([200, {job: done}], [200, {disks: saved, assigned: {library: {uuid, disk: 'serial:123'}}}], [200, {jobs: [done]}]);
   poll();
@@ -208,12 +250,77 @@ async function test() {
   await tick();
   assert.equal(replies.length, 0);
   assert.match(ui.trabajo.textContent, /Cambios aplicados/);
+  assert.equal(ui.previsualizar.disabled, false);
+  // Un fallo al consultar los discos no altera el estado del equipo.
+  const health = ui.b2.className;
+  replies.push([500]);
+  await ui.consultarDiscos.onclick();
+  assert.match(ui.aviso.textContent, /consulta de los discos/);
+  assert.equal(ui.b2.className, health);
+  // Sin respuesta se conserva la petición; salir detiene el seguimiento.
+  await scan(saved);
+  await preview({changes: ['+ UUID=x'], plan_id: 'p2'});
+  replies.push([0]);
+  await ui.aplicar.onclick();
+  assert.match(ui.aviso.textContent, /no se aplicará dos veces/);
+  replies.push([202, {job}], [0]);
+  const leaving = ui.aplicar.onclick();
+  await tick();
+  const resume = poll;
+  await ui.salir.onclick();
+  assert.match(ui.aviso.textContent, /No se ha podido cerrar/);
+  assert.equal(ui.previsualizar.disabled, false);
+  const before = calls.length;
+  resume();
+  await leaving;
+  assert.equal(calls.length, before);
+  replies.push([200, {}], [200, {job: done}], [200, {disks: saved, assigned: {}}], [200, {jobs: [done]}]);
+  await poll();
+  assert.equal(replies.length, 0);
+  Object.assign(sample, {temperature_c: 40, alerts: {undervoltage: false, thermal_limit: false},
+    services: {'smbd.service': 'active', 'apt-daily.timer': 'active'},
+    root_disk: {total_bytes: 1000, used_bytes: 840}, memory: {total_bytes: 1000, available_bytes: 20}});
+  await send();
+  assert.equal(ui.b1.className, 'ok');
+  sample.root_disk.used_bytes = 850;
+  await send();
+  assert.match(alarms(), /^Queda poco espacio.*85 %/);
+  sample.root_disk.used_bytes = 990;
+  sample.sample_seconds += 60;
+  await send();
+  assert.match(alarms(), /casi lleno \(99 %\)[^]*memoria lleva más de un minuto/);
+  assert.equal(ui.b1.className, 'warn');
+  assert.equal(ui.disco.className, 'warn');
+  sample.memory.available_bytes = 500;
+  sample.root_disk.used_bytes = 100;
+  sample.services['smbd.service'] = 'failed';
+  await send();
+  assert.equal(ui.b1.className, 'ok');
+  assert.match(ui.unidades.textContent, /Samba.*ha fallado/);
+  assert.match(alarms(), /^Carpetas compartidas[^]*smbd\.service/);
+  sample.services['smbd.service'] = 'active';
+  await send();
+  assert.equal(alarms(), '');
+  // Una lectura automática lenta no bloquea los botones; salir la interrumpe.
+  replies.push([200, {}, true], [0]);
+  poll();
+  await tick();
+  assert.ok(!ui.salir.disabled && !ui.actualizar.disabled && !ui.entrar.disabled);
+  ui.salir.onclick();
+  await tick();
+  assert.match(calls.at(-1).url, /logout/);
+  assert.match(ui.aviso.textContent, /No se ha podido cerrar/);
+  assert.equal(ui.estado.hidden, false);
   const stamp = ui.parte.textContent;
   replies.push([503]);
   await poll();
   assert.equal(ui.parte.textContent, stamp);
   assert.match(ui.aviso.textContent, /no están actualizados/);
   assert.equal(ui.b2.className, 'unknown');
+  assert.equal(ui.enlace.textContent, 'Sin datos');
+  replies.push([0]);
+  await poll();
+  assert.equal(ui.enlace.textContent, 'Sin conexión');
   sample.sample_seconds++;
   await send();
   assert.match(traffic(), /Midiendo/);
@@ -231,6 +338,6 @@ async function test() {
   assert.equal(ui.cpu.textContent, '');
   assert.equal(ui.codigo.required, false);
   assert.equal(poll, undefined);
-  console.log('OK: alta, métricas, desconexión y caducidad de sesión.');
+  console.log('OK: alta, métricas, avisos, reintentos, desconexión y caducidad de sesión.');
 }
 test().catch(error => { console.error(error); process.exitCode = 1; });

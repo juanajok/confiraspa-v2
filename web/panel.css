@@ -39,7 +39,9 @@
 #diagnostico{padding:0;list-style:none;margin:20px 0}
 #diagnostico li{border-left:6px solid var(--banda);padding-left:12px;margin:6px 0}
 #diagnostico b{display:inline-block;min-width:9em}
-#alarmas,.warn{color:var(--aviso)}
+#alarmas,.warn,.fichas .warn :is(dt,dd){color:var(--aviso)}
+#alarmas{padding:0;list-style:none;margin:0 0 18px;max-width:60ch}
+#alarmas li{margin:8px 0}
 .fichas dt{max-width:48%;overflow-wrap:anywhere}
 .fichas dd{white-space:pre-line}
 details{padding-bottom:40px;overflow:auto}
