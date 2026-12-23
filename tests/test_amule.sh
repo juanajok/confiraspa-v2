@@ -16,8 +16,8 @@ trap 'rm -rf "${TMP}"' EXIT
 
 # Copia sin .env para no leer credenciales reales.
 mkdir -p "${TMP}/repo/configs/static" "${TMP}/bin"
-cp -r "${REPO_ROOT}/lib" "${TMP}/repo/"
-cp -r "${REPO_ROOT}/configs/static/templates" "${TMP}/repo/configs/static/"
+cp -R "${REPO_ROOT}/lib" "${TMP}/repo/"
+cp -R "${REPO_ROOT}/configs/static/templates" "${TMP}/repo/configs/static/"
 grep -v '^main "\$@"$' "${REPO_ROOT}/scripts/30-services/amule.sh" > "${TMP}/amule_functions.sh"
 
 fail=0
