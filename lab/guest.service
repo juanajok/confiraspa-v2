@@ -7,4 +7,5 @@ Type=oneshot
 StandardOutput=journal+console
 StandardError=journal+console
 ExecStart=/bin/bash /lab/guest.sh
-TimeoutStartSec=12min
+# Igual que el límite por fase de lab/run.sh.
+TimeoutStartSec=20min
