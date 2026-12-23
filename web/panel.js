@@ -48,6 +48,7 @@ function showForm(first) {
   ui.funciones.hidden = true;
   clearPlan();
   clearFormat();
+  notice('', ui.avisoDiscos);
   edited.clear();
   jobId = null;
   ui.trabajo.textContent = '';
@@ -73,8 +74,9 @@ function forget() {
 }
 
 // Las regiones vivas se anuncian al cambiar: no se reescribe un texto idéntico.
-function notice(text) {
-  if (ui.aviso.textContent !== text) ui.aviso.textContent = text;
+// Los avisos de discos van en su sección: arriba quedarían fuera de la pantalla.
+function notice(text, place = ui.aviso) {
+  if (place.textContent !== text) place.textContent = text;
 }
 
 let shownAlarms = '';
@@ -317,6 +319,7 @@ let pending = null;
 let jobId = null;
 let formatTarget = null;
 let formatting = null;
+let formatButtons = [];
 const edited = new Set();
 const steps = {check: 'Revisando los discos', save: 'Guardando una copia de /etc/fstab',
   unmount: 'Desmontando', protect: 'Preparando las carpetas', write: 'Escribiendo /etc/fstab',
@@ -361,6 +364,7 @@ function clearFormat() {
 }
 
 function showJob(job) {
+  notice('', ui.avisoDiscos);
   jobId = job.state === 'running' ? job.id : null;
   if (jobId) ui.trabajo.textContent = (steps[job.step] || 'Empezando') + '…';
   else if (job.state === 'succeeded') ui.trabajo.textContent =
@@ -390,7 +394,7 @@ async function previewFormat() {
   clearFormat();
   const {errors, disk, issued, format_id} = await api('storage/format/plan', {disk: id});
   if (errors.length) {
-    ui.trabajo.textContent = 'No se puede formatear.\n' + errors.join('\n');
+    notice('No se puede formatear. ' + errors.join(' '), ui.avisoDiscos);
     return;
   }
   // Repetir la petición tras un corte de red devuelve el mismo trabajo.
@@ -498,6 +502,7 @@ async function readDisks() {
   }
   if (!disks) return;
   ui.discos.replaceChildren();
+  formatButtons = [];
   const current = new Set(disks.map(disk => disk.id));
   for (const disk of disks) {
     const card = document.createElement('section');
@@ -528,6 +533,7 @@ async function readDisks() {
         return previewFormat();
       }, 'revisarFormateo');
       card.append(button);
+      formatButtons.push(button);
     }
     if (disk.id) {
       knownDisks.delete(disk.id);
@@ -572,6 +578,7 @@ const exclusive = ['aplicar', 'formatear'];
 
 function lockButtons(value) {
   for (const id of ['cancelarFormateo', 'previsualizar', 'consultarDiscos', 'actualizar']) ui[id].disabled = value;
+  for (const button of formatButtons) button.disabled = value;
 }
 
 function explain(kind, status) {
@@ -629,7 +636,7 @@ function failed(kind, status) {
     }
     ui.acciones.hidden = false;
   }
-  notice(explain(kind, status));
+  notice(explain(kind, status), diskActions.includes(kind) ? ui.avisoDiscos : ui.aviso);
 }
 
 // kind: auto (temporizador), leer (Actualizar), entrar, salir o una de diskActions.
@@ -646,7 +653,11 @@ async function run(action, kind) {
   enterLabel();
   if (kind === 'entrar') ui.entrar.textContent = 'Comprobando…';
   if (kind === 'leer') ui.actualizar.textContent = 'Actualizando…';
-  if (kind !== 'auto') notice('');
+  // La lectura automática no borra un aviso de discos: puede que aún no se haya leído.
+  if (kind !== 'auto') {
+    notice('');
+    notice('', ui.avisoDiscos);
+  }
   let retry = false;
   try {
     await action();
@@ -691,6 +702,7 @@ for (const role of roles) {
   ui[role].onchange = () => {
     edited.add(role);
     clearPlan();
+    notice('', ui.avisoDiscos);
   };
 }
 ui.aplicar.onclick = () => run(applyMounts, 'aplicar');
@@ -698,7 +710,10 @@ ui.formateo.onsubmit = event => {
   event.preventDefault();
   return run(formatDisk, 'formatear');
 };
-ui.cancelarFormateo.onclick = clearFormat;
+ui.cancelarFormateo.onclick = () => {
+  clearFormat();
+  notice('', ui.avisoDiscos);
+};
 ui.salir.onclick = () => run(async () => {
   await api('auth/logout', {});
   showForm(false);
