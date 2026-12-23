@@ -1,0 +1,31 @@
+[Unit]
+Description=Formateo de un disco para Confitura
+StartLimitIntervalSec=0
+
+[Service]
+# SECURITY: es la única unidad con acceso a los discos. La inicia el ejecutor y sin su
+# petición termina sin hacer nada. CAP_SYS_ADMIN permite releer la tabla de particiones.
+Type=oneshot
+WorkingDirectory=/opt/confitura
+ExecStart=/usr/bin/python3 -BsE -m confitura.formatting /var/lib/confitura-executor
+TimeoutStartSec=1800
+UMask=0077
+TasksMax=64
+CapabilityBoundingSet=CAP_SYS_ADMIN
+NoNewPrivileges=yes
+DevicePolicy=closed
+DeviceAllow=block-* rw
+ProtectSystem=strict
+ReadWritePaths=/var/lib/confitura-executor
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

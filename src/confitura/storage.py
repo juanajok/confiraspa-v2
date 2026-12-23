@@ -9,7 +9,7 @@ from pathlib import Path
 UDISKS = "org.freedesktop.UDisks2"
 # En una Pi el arranque puede estar en la SD y la raíz en otro disco.
 BOOT = {"/boot", "/boot/firmware"}
-COLUMNS = "NAME,KNAME,TYPE,SIZE,TRAN,SERIAL,WWN,PARTUUID,UUID,LABEL,FSTYPE,MOUNTPOINTS,MAJ:MIN,FSUSED"
+COLUMNS = "NAME,KNAME,TYPE,SIZE,TRAN,SERIAL,WWN,PARTUUID,UUID,LABEL,FSTYPE,MOUNTPOINTS,MAJ:MIN,FSUSED,MODEL,PTTYPE,PARTLABEL,RO"
 
 
 def _query(*args):
@@ -59,7 +59,7 @@ def _tree(node):
 def _identity(disk, sys):
     name = disk["kname"]
     kind = disk.get("tran") or "other"
-    serial = disk.get("serial")
+    serial, model = disk.get("serial"), disk.get("model")
     if name.startswith("mmcblk"):
         device = sys / "class/block" / name / "device"
         kind = "mmc"
@@ -67,13 +67,14 @@ def _identity(disk, sys):
             if (device / "type").read_text().strip() == "SD":
                 kind = "sd"
             serial = (device / "cid").read_text().strip() or serial
+            model = (device / "name").read_text().strip() or model
         except OSError:
             pass
     elif name.startswith("nvme"):
         kind = "nvme"
     wwn = disk.get("wwn")
     identity = "wwn:" + wwn if wwn else "serial:" + serial if serial else None
-    return kind, identity
+    return kind, identity, serial, model
 
 
 def _inventory(nodes, root, smart, sys):
@@ -82,7 +83,7 @@ def _inventory(nodes, root, smart, sys):
     for disk in nodes:
         if disk["type"] != "disk" or disk["kname"].startswith("zram"):
             continue
-        kind, identity = _identity(disk, sys)
+        kind, identity, serial, model = _identity(disk, sys)
         major, minor = map(int, disk["maj:min"].split(":"))
         volumes = []
         system = False
@@ -96,10 +97,12 @@ def _inventory(nodes, root, smart, sys):
                 continue
             volumes.append({"name": node["kname"], "type": node["type"],
                             "partuuid": node.get("partuuid"), "uuid": node.get("uuid"),
-                            "label": node.get("label"),
+                            "label": node.get("label"), "partlabel": node.get("partlabel"),
                             "filesystem": node.get("fstype"), "mounts": mounts,
                             "size_bytes": node["size"], "used_bytes": node.get("fsused")})
         disks.append({"name": disk["kname"], "transport": kind, "id": identity,
+                      "serial": serial, "model": model, "table": disk.get("pttype"),
+                      "read_only": bool(disk.get("ro")),
                       "size_bytes": disk["size"], "volumes": volumes, "system": system,
                       "smart": smart.get(os.makedev(major, minor), "unknown")})
     counts = Counter(d["id"] for d in disks)

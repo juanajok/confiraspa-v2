@@ -111,9 +111,20 @@
       <button class="btn sec" id="consultarDiscos">Consultar discos</button>
       <p role="status" id="lecturaDiscos"></p>
       <div id="discos" class="fichas"></div>
+      <form id="formateo" aria-labelledby="formateoTitulo" hidden>
+        <h3 id="formateoTitulo">Formatear un disco</h3>
+        <p id="formateoDisco"></p>
+        <p class="warn" id="formateoAviso"></p>
+        <div class="campos">
+          <div class="campo"><label for="confirmar">4 últimos caracteres del número de serie</label><input id="confirmar" maxlength="4" autocomplete="off" autocapitalize="off" spellcheck="false" required></div>
+          <div class="campo"><label for="claveFormateo">Tu contraseña de Confitura</label><input id="claveFormateo" type="password" minlength="12" maxlength="256" autocomplete="current-password" required></div>
+        </div>
+        <button class="btn peligro" id="formatear">Borrar todo y formatear</button>
+        <button class="btn sec" type="button" id="cancelarFormateo">Cancelar</button>
+      </form>
       <form id="funciones" hidden>
         <h3>Funciones de los discos</h3>
-        <p>Elige un volumen para cada función y revisa los cambios antes de aplicarlos. Biblioteca y Descargas pueden compartir uno. Copias necesita otro disco. Nada se formatea ni se borra.</p>
+        <p>Elige un volumen para cada función y revisa los cambios antes de aplicarlos. Biblioteca y Descargas pueden compartir uno. Copias necesita otro disco. Asignar una función no formatea ni borra nada.</p>
         <div class="campos">
           <div class="campo"><label for="library">Biblioteca</label><select id="library"></select></div>
           <div class="campo"><label for="downloads">Descargas</label><select id="downloads"></select></div>

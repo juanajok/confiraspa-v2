@@ -1,6 +1,6 @@
 # Diseño del ejecutor
 
-Diseño para [#36](https://github.com/juanajok/confiraspa-v2/issues/36) y para la segunda parte de [#34](https://github.com/juanajok/confiraspa-v2/issues/34). **Las tres primeras entregas están implementadas**: el ejecutor, la aplicación de montajes y el volumen compartido. Formatear está aprobado y pendiente. Amplía el paso «Aplicación» de la [arquitectura](arquitectura.md) y sustituye al [spike](../spike/README.md) como referencia.
+Diseño para [#36](https://github.com/juanajok/confiraspa-v2/issues/36) y para la segunda parte de [#34](https://github.com/juanajok/confiraspa-v2/issues/34). **Las cuatro entregas están implementadas**: el ejecutor, la aplicación de montajes, el volumen compartido y el formateo. Amplía el paso «Aplicación» de la [arquitectura](arquitectura.md) y sustituye al [spike](../spike/README.md) como referencia.
 
 ## Decisiones tomadas
 
@@ -12,7 +12,7 @@ Diseño para [#36](https://github.com/juanajok/confiraspa-v2/issues/36) y para l
 
 ## Alcance
 
-La primera versión tiene una sola operación que modifica el equipo: aplicar los montajes que muestra la [vista previa](arquitectura.md#vista-previa-de-montajes), también con un volumen compartido. Formatear y gestionar aplicaciones llegan después, cada una con su propia revisión.
+Hay dos operaciones que modifican el equipo. La primera es aplicar los montajes que muestra la [vista previa](arquitectura.md#vista-previa-de-montajes), también con un volumen compartido. El [formateo](#formatear) es la segunda. Gestionar aplicaciones llega después, con su propia revisión.
 
 Quedan fuera la ejecución de scripts de Confiraspa, los comandos libres y la edición de `.env`.
 
@@ -42,13 +42,13 @@ sudo confitura ────> confitura-executor.service   root, sin red
 | Sin `CAP_SYS_ADMIN` | El ejecutor no monta. Pide a systemd que inicie `media-Biblioteca.mount`. Un montaje hecho dentro del aislamiento no se vería en el resto del equipo. |
 | `CAP_LINUX_IMMUTABLE` y `CAP_DAC_READ_SEARCH` | Proteger las carpetas de destino y comprobar si están vacías. |
 | `RestrictAddressFamilies=AF_UNIX` y `PrivateNetwork=yes` | No necesita red. |
-| `PrivateDevices=yes` | Los montajes no requieren abrir discos. El formateo irá en una unidad separada con acceso a dispositivos. |
+| `PrivateDevices=yes` | Los montajes no requieren abrir discos. El formateo va en una [unidad separada](#pasos) con acceso a dispositivos. |
 
 Este aislamiento limita los errores, pero **no contiene a un atacante que controle el ejecutor**: quien escribe en `/etc` como root puede hacerse con el equipo. La protección real es una lista de operaciones corta y bien validada.
 
 ### Si el panel queda comprometido
 
-El ejecutor no puede distinguir una petición del propietario de otra fabricada por un panel comprometido. Podría reasignar volúmenes ext4 no protegidos o retirar montajes de Confitura. No podría elegir rutas, opciones de montaje ni comandos. Por eso el formateo de discos con datos se reserva para SSH en la propuesta.
+El ejecutor no puede distinguir una petición del propietario de otra fabricada por un panel comprometido. Podría reasignar volúmenes ext4 no protegidos o retirar montajes de Confitura. No podría elegir rutas, opciones de montaje ni comandos. Tampoco formatear un disco con contenido reconocible: eso se reserva para SSH.
 
 ## Protocolo
 
@@ -57,6 +57,7 @@ Cada conexión lleva una petición y una respuesta, en una línea JSON de hasta 
 | Operación | Argumentos | Efecto |
 | --- | --- | --- |
 | `storage.apply` | `roles`, `plan_id` | Crea un trabajo y devuelve su identificador |
+| `storage.format` | `disk`, `issued`, `format_id`, `confirm` | Crea un trabajo que [formatea un disco](#formatear) |
 | `job.get` | `id` | Estado de un trabajo |
 | `job.list` | Ninguno | Los 50 últimos |
 
@@ -69,6 +70,8 @@ Cada conexión lleva una petición y una respuesta, en una línea JSON de hasta 
 | --- | --- |
 | `POST /api/v1/storage/plan` | La actual, con `plan_id` |
 | `POST /api/v1/storage/apply` | 202 con el trabajo, 409 si hay otro en marcha, 503 si el ejecutor no responde |
+| `POST /api/v1/storage/format/plan` | Datos del disco, `issued` y `format_id`, o el motivo del rechazo |
+| `POST /api/v1/storage/format` | Como `apply`, y 403 si la contraseña no es correcta |
 | `GET /api/v1/jobs` y `GET /api/v1/jobs/{id}` | Trabajos, con sesión |
 
 Por SSH, `sudo confitura trabajos` muestra el historial. `sudo confitura montajes` muestra la asignación actual. Con `--biblioteca`, `--descargas` o `--copias` y un UUID, o con `--quitar`, muestra el plan, pide confirmación y lo envía por el mismo socket. Ninguno de los dos escribe por su cuenta.
@@ -82,8 +85,8 @@ Se guardan en SQLite, en `/var/lib/confitura-executor`, con permisos 0700 y prop
 | `id`, `request_id`, `operation`, `origin` | Identificación y origen (`panel` o `terminal`) |
 | `state` | `running`, `succeeded` o `failed` |
 | `step` | Paso actual, de una lista fija |
-| `error`, `recovery` | Código de error de una lista fija, y `not_needed`, `restored` o `manual` |
-| `summary` | Funciones, rutas y UUID |
+| `error`, `recovery` | Código de error de una lista fija, y `not_needed`, `restored`, `manual` o `repeat` |
+| `summary` | Funciones, rutas y UUID, o el disco formateado |
 | `created_at`, `finished_at` | Fechas |
 
 No existe el estado «pendiente» porque no hay cola. Se conservan los 200 últimos trabajos.
@@ -155,13 +158,35 @@ El volumen se monta una sola vez:
 
 ## Formatear
 
-Irá en una operación `storage.format` y en una unidad propia. **No tiene vuelta atrás**, así que la recuperación se limita a detectar un formateo interrumpido y ofrecer repetirlo.
+`storage.format` prepara un disco completo: una tabla GPT, una partición y ext4. **No tiene vuelta atrás**, así que la recuperación se limita a detectar un formateo interrumpido y ofrecer repetirlo.
 
-- Trabaja con el disco completo: una tabla GPT, una partición y ext4.
-- Rechaza discos protegidos, montados, en uso por otra capa o con identificador ambiguo.
-- El propietario escribe los últimos caracteres del número de serie y su contraseña. La pantalla muestra modelo, capacidad y contenido detectado.
-- La confirmación caduca a los 5 minutos y deja de valer si cambia el disco.
-- «Sin contenido reconocible» no garantiza que el disco esté vacío. Un volumen cifrado sin cabecera o una tabla de particiones borrada parecen un disco vacío. La pantalla nunca lo llamará «vacío» y pedirá la misma confirmación reforzada.
+### Qué discos admite
+
+Solo los que no tienen contenido reconocible: ni tabla de particiones, ni volúmenes, ni otra firma conocida. Rechaza además los discos protegidos, montados, de solo lectura, en uso por otra capa o con identificador ambiguo. Los que tienen contenido se preparan [por SSH](instalacion.md#formatear-un-disco).
+
+«Sin contenido reconocible» no garantiza que el disco esté vacío. Un volumen cifrado sin cabecera parece un disco sin usar. La pantalla nunca lo llama «vacío» y pide siempre la misma confirmación.
+
+La vista previa usa los datos que publica udev. Antes de escribir, la unidad lee el disco directamente con `wipefs` y busca también sistemas de archivos en las posiciones donde suele empezar la primera partición. Así detecta muchas tablas de particiones borradas, no todas.
+
+### Confirmación
+
+- El propietario escribe los cuatro últimos caracteres del número de serie y su contraseña. La pantalla muestra modelo, capacidad y serie.
+- El panel comprueba la contraseña, con el mismo límite de intentos que el acceso. No la envía al ejecutor. Desde la terminal basta con `sudo` y el número de serie.
+- La confirmación caduca a los 5 minutos. Deja de valer si cambian el nombre, el tamaño, la serie o el contenido del disco.
+- Un panel comprometido podría saltarse la contraseña, porque el ejecutor no la ve. Aun así solo podría formatear discos sin contenido reconocible.
+
+### Pasos
+
+| Paso | Qué hace | Si falla |
+| --- | --- | --- |
+| 1. Revisar | El ejecutor lee los discos y comprueba caducidad, resumen y número de serie | No hay cambios |
+| 2. Formatear | Guarda la petición e inicia `confitura-format.service`, que repite las comprobaciones, crea la tabla y el sistema de archivos | No hay cambios, o `repeat` si ya había empezado a escribir |
+| 3. Verificar | Comprueba que el disco tiene una sola partición ext4 | `repeat` |
+
+- **Unidad propia.** `confitura-format.service` es la única con acceso a los discos y con `CAP_SYS_ADMIN`, necesaria para releer la tabla de particiones. No escucha peticiones: lee la que deja el ejecutor y la borra antes de actuar. Iniciada a mano o repetida no hace nada.
+- **Disco equivocado.** La unidad mantiene abierto el disco mientras trabaja, para que el núcleo no dé su nombre a otro que se conecte.
+- **Interrupciones.** La partición se llama `confitura-incompleto` hasta que tiene sistema de archivos. Si el disco se queda así, se puede volver a formatear. Tras un corte, el ejecutor nunca repite el formateo: espera a la unidad si sigue en marcha y mira cómo ha quedado el disco.
+- **Límite de tiempo.** 30 minutos.
 
 ## Pruebas
 
@@ -179,7 +204,8 @@ El [laboratorio](../lab/README.md) cubre todos los casos de QEMU de la tabla con
 | --- | --- |
 | `fstab` dañado | Sustitución atómica, copia previa, líneas con `nofail` y recuperación al arrancar |
 | Disco equivocado | UUID único, disco de la vista previa, protección del arranque y nueva lectura antes de escribir |
-| Error en el código con privilegios | Una operación, biblioteca estándar, argumentos en lista y sin shell |
+| Formatear un disco con datos | Solo discos sin contenido reconocible, lectura directa antes de escribir y confirmación con serie y contraseña |
+| Error en el código con privilegios | Dos operaciones, biblioteca estándar, argumentos en lista y sin shell |
 | Conflicto con Confiraspa | Bloqueo compartido y rechazo de rutas o volúmenes que ya gestione |
 | Quitar Confitura deja montajes activos | El bloque de `fstab` está delimitado y funciona sin Confitura. La retirada manual se documentará |
 
