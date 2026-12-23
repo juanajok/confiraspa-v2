@@ -16,6 +16,7 @@ from pathlib import Path
 from aiohttp import web
 
 from .client import SOCKET, call
+from .formatting import annotate_format, preview
 from .mounts import annotate, assigned, parse_roles, plan
 from .storage import inventory
 from .system import snapshot
@@ -77,6 +78,15 @@ def create_app(state, assets, pairing, executor=SOCKET):
     async def session(request):
         return web.json_response({"setup": owner is None, "authenticated": authenticated(request)})
 
+    def limit_attempts(remote):
+        now = time.monotonic()
+        while attempts and attempts[0][0] <= now - 60:
+            attempts.popleft()
+        if (len(attempts) >= TOTAL_ATTEMPTS
+                or sum(peer == remote for _, peer in attempts) >= PEER_ATTEMPTS):
+            raise web.HTTPTooManyRequests()
+        attempts.append((now, remote))
+
     async def login(request):
         nonlocal owner
         try:
@@ -96,13 +106,7 @@ def create_app(state, assets, pairing, executor=SOCKET):
         async with lock:
             if enrolling != (owner is None):
                 raise web.HTTPConflict()
-            now = time.monotonic()
-            while attempts and attempts[0][0] <= now - 60:
-                attempts.popleft()
-            if (len(attempts) >= TOTAL_ATTEMPTS
-                    or sum(peer == request.remote for _, peer in attempts) >= PEER_ATTEMPTS):
-                raise web.HTTPTooManyRequests()
-            attempts.append((now, request.remote))
+            limit_attempts(request.remote)
             if enrolling:
                 if time.time() >= pairing["expires"]:
                     raise web.HTTPGone()
@@ -145,7 +149,7 @@ def create_app(state, assets, pairing, executor=SOCKET):
         if not authenticated(request):
             raise web.HTTPUnauthorized()
         disks = await asyncio.to_thread(inventory)
-        return web.json_response({"disks": disks and annotate(disks),
+        return web.json_response({"disks": disks and annotate_format(annotate(disks)),
                                   "assigned": await asyncio.to_thread(assigned, disks or [])})
 
     async def storage_plan(request):
@@ -167,9 +171,49 @@ def create_app(state, assets, pairing, executor=SOCKET):
             raise web.HTTPBadRequest()
         if not isinstance(data, dict) or set(data) != {"roles", "plan_id", "request_id"}:
             raise web.HTTPBadRequest()
+        return await submit("storage.apply", data)
+
+    async def format_plan(request):
+        if not authenticated(request):
+            raise web.HTTPUnauthorized()
+        try:
+            data = await request.json()
+        except (ValueError, LookupError, RecursionError):
+            raise web.HTTPBadRequest()
+        if not isinstance(data, dict) or set(data) != {"disk"} or not isinstance(data["disk"], str):
+            raise web.HTTPBadRequest()
+        return web.json_response(await asyncio.to_thread(lambda: preview(data["disk"], inventory())))
+
+    async def format_disk(request):
+        if not authenticated(request):
+            raise web.HTTPUnauthorized()
+        try:
+            data = await request.json()
+        except (ValueError, LookupError, RecursionError):
+            raise web.HTTPBadRequest()
+        if not isinstance(data, dict) or set(data) != {"disk", "issued", "format_id", "confirm",
+                                                       "password", "request_id"}:
+            raise web.HTTPBadRequest()
+        # SECURITY: una sesión abierta no basta para borrar un disco. La contraseña se
+        # comprueba aquí, con el mismo límite de intentos, y no llega al ejecutor.
+        password = data.pop("password")
+        if not isinstance(password, str) or not 12 <= len(password) <= 256:
+            raise web.HTTPForbidden()
+        async with lock:
+            limit_attempts(request.remote)
+            try:
+                verifier = await asyncio.to_thread(derive, password, owner[0])
+            except UnicodeError:
+                raise web.HTTPForbidden()
+            if not secrets.compare_digest(verifier, owner[1]):
+                raise web.HTTPForbidden()
+            attempts.pop()
+        return await submit("storage.format", data)
+
+    async def submit(operation, data):
         request_id = data.pop("request_id")
         try:
-            answer = await asyncio.to_thread(call, "storage.apply", data, request_id, path=executor)
+            answer = await asyncio.to_thread(call, operation, data, request_id, path=executor)
         except (OSError, ValueError):
             raise web.HTTPServiceUnavailable()
         # El ejecutor valida la petición. El panel solo traduce su respuesta.
@@ -209,6 +253,8 @@ def create_app(state, assets, pairing, executor=SOCKET):
     app.router.add_get("/api/v1/storage", storage)
     app.router.add_post("/api/v1/storage/plan", storage_plan)
     app.router.add_post("/api/v1/storage/apply", storage_apply)
+    app.router.add_post("/api/v1/storage/format/plan", format_plan)
+    app.router.add_post("/api/v1/storage/format", format_disk)
     app.router.add_get("/api/v1/jobs", jobs)
     app.router.add_get("/api/v1/jobs/{job:[0-9a-f]{16}}", jobs)
     return app

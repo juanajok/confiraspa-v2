@@ -316,5 +316,6 @@ ERRORS = {
 RECOVERY = {
     "not_needed": "No se ha cambiado nada.",
     "restored": "Se ha recuperado el estado anterior.",
+    "repeat": "El disco ha quedado a medias. Hay que repetir el formateo.",
     "manual": "Hay que revisarlo a mano. La copia de /etc/fstab está en /var/lib/confitura-executor/storage.",
 }

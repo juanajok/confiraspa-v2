@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 from .apply import Storage
+from .formatting import Format
 from .jobs import Failure, Jobs
 
 LIMIT = 16 * 1024
@@ -235,7 +236,7 @@ def main(operations=None):
     peers = {0: "terminal", pwd.getpwnam("confitura-panel").pw_uid: "panel"}
     state = Path(os.environ["STATE_DIRECTORY"])
     if operations is None:
-        operations = {"storage.apply": Storage(state).operation()}
+        operations = {"storage.apply": Storage(state).operation(), "storage.format": Format(state).operation()}
     executor = Executor(state, peers, operations)
     executor.recover()
     executor.serve(socket.socket(fileno=3))

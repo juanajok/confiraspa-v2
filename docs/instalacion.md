@@ -61,6 +61,30 @@ Retirar una función desmonta el disco sin borrar nada. Su carpeta en `/media` q
 
 Si un trabajo pide revisión manual, la copia de `fstab` está en `/var/lib/confitura-executor/storage`, con el identificador que muestra `sudo confitura trabajos`.
 
+## Formatear un disco
+
+**Borra el disco completo y no se puede deshacer.** Esta función se ha probado en QEMU y todavía no en una placa física. Desconecta antes los discos que no vayas a usar.
+
+1. En «Almacenamiento», pulsa «Consultar discos» y después «Formatear» en la ficha del disco. Solo aparece en los que no tienen contenido reconocible. Eso no garantiza que no tengan datos.
+2. Comprueba modelo, capacidad y número de serie. Escribe sus cuatro últimos caracteres y tu contraseña.
+3. No desconectes el disco ni apagues el equipo. Al terminar tendrá una partición ext4 a la que puedes asignar una función.
+
+Por SSH, sin identificador muestra los discos y si se pueden formatear
+
+```bash
+sudo confitura formatear
+sudo confitura formatear serial:NÚMERO
+```
+
+Un disco nuevo suele venir con una partición NTFS o exFAT, y Confitura no lo formatea. Si no necesitas nada de lo que contiene, identifícalo por su número de serie y borra sus firmas. **Un error de letra destruye otro disco.** Cambia `sdX` por el nombre del disco
+
+```bash
+lsblk -o NAME,SIZE,MODEL,SERIAL,FSTYPE,LABEL,MOUNTPOINTS
+sudo wipefs --all /dev/sdX?* /dev/sdX
+```
+
+Si el formateo se interrumpe, el disco queda a medias y el panel ofrece repetirlo.
+
 ## Mantenimiento y límites
 
 El servicio escucha por IPv4 en 8443 y admite peticiones de loopback y rangos privados. Esto puede incluir otras redes privadas enrutadas. Evita redirecciones de puertos y proxies. Si el cortafuegos bloquea la conexión, revisa su política para tu subred. El panel no necesita acceso desde Internet.

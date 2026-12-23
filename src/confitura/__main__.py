@@ -6,6 +6,7 @@ import sys
 import time
 import uuid
 
+from . import formatting
 from .apply import ERRORS, RECOVERY
 from .client import call
 from .mounts import NAMES, ROLES, SHARED, annotate, assigned, plan
@@ -49,6 +50,51 @@ def show_mounts(disks, current):
     return 0
 
 
+def finish(answer, done, errors):
+    """Espera al trabajo y muestra el resultado."""
+    if answer.get("error") == "busy":
+        return warn("Hay otro trabajo o una instalación en curso. No se ha cambiado nada.")
+    job = answer["job"]
+    while job["state"] == "running":
+        time.sleep(1)
+        job = call("job.get", {"id": job["id"]})["job"]
+    if job["state"] == "succeeded":
+        print(done)
+        return 0
+    return warn({**ERRORS, **errors}.get(job["error"], job["error"]) + " " + RECOVERY[job["recovery"]])
+
+
+def format_disk(options):
+    call("job.list")  # Comprueba el permiso antes de preguntar nada.
+    disks = inventory()
+    if disks is None:
+        return warn("No se han podido consultar los discos.")
+    if not options.disco:
+        for disk in disks:
+            reason = formatting.problem(disk)
+            print(disk["name"], disk["id"] or "sin identificar", disk["model"] or "modelo sin datos",
+                  "· " + (reason or "Se puede formatear"))
+        return 0
+    result = formatting.preview(options.disco, disks)
+    if result["errors"]:
+        return warn("\n".join(result["errors"]))
+    disk = result["disk"]
+    print(f"Disco {disk['name']} · {disk['model'] or 'modelo sin datos'} · {disk['size_bytes'] / 1e9:.1f} GB")
+    print("Número de serie:", disk["serial"])
+    print("Quedó a medias en un formateo anterior." if disk["interrupted"] else
+          "No se reconoce su contenido. Eso no garantiza que no tenga datos.")
+    print("Se borrará todo y no se podrá recuperar.")
+    try:
+        typed = input("Escribe los 4 últimos caracteres del número de serie: ").strip()
+    except EOFError:
+        typed = ""
+    if not typed or typed.upper() != disk["serial"][-4:].upper():
+        return warn("No coinciden. No se ha cambiado nada.")
+    answer = call("storage.format", {"disk": disk["id"], "issued": result["issued"],
+                                     "format_id": result["format_id"], "confirm": typed}, str(uuid.uuid4()))
+    return finish(answer, "Disco formateado. Asígnalo con sudo confitura montajes", formatting.ERRORS)
+
+
 def mounts(options):
     call("job.list")  # Comprueba el permiso antes de preguntar nada.
     disks = inventory()
@@ -78,16 +124,7 @@ def mounts(options):
     except EOFError:
         return warn("\nNo se ha cambiado nada.")
     answer = call("storage.apply", {"roles": roles, "plan_id": preview["plan_id"]}, str(uuid.uuid4()))
-    if answer.get("error") == "busy":
-        return warn("Hay otro trabajo o una instalación en curso. No se ha cambiado nada.")
-    job = answer["job"]
-    while job["state"] == "running":
-        time.sleep(1)
-        job = call("job.get", {"id": job["id"]})["job"]
-    if job["state"] == "succeeded":
-        print("Cambios aplicados.")
-        return 0
-    return warn(ERRORS.get(job["error"], job["error"]) + " " + RECOVERY[job["recovery"]])
+    return finish(answer, "Cambios aplicados.", {})
 
 
 def main(arguments=None):
@@ -100,12 +137,16 @@ def main(arguments=None):
         command.add_argument("--" + name, metavar="UUID", help="volumen para " + ROLES[role])
     command.add_argument("--quitar", choices=OPTIONS, action="append", default=[],
                          help="deja la función sin asignar. No borra datos")
+    command = commands.add_parser("formatear", help="borra un disco sin contenido reconocible y lo prepara",
+                                  description="Sin disco muestra cuáles se pueden formatear.")
+    command.add_argument("disco", nargs="?", metavar="IDENTIFICADOR", help="por ejemplo serial:1234")
     options = parser.parse_args(arguments)
     if options.command is None:
         print(json.dumps(snapshot(), indent=2))
         return 0
     try:
-        return show_jobs() if options.command == "trabajos" else mounts(options)
+        return {"trabajos": lambda options: show_jobs(), "montajes": mounts,
+                "formatear": format_disk}[options.command](options)
     except PermissionError:
         return warn("Hace falta permiso de administración. Usa sudo confitura " + options.command)
     except (OSError, ValueError, KeyError):

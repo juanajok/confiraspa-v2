@@ -7,7 +7,8 @@ const read = file => fs.readFileSync(path.join(__dirname, '../web', file), 'utf8
 function element() {
   return {
     children: [],
-    append(item) { this.children.push(item); },
+    append(...items) { this.children.push(...items); },
+    focus() { focused = this; },
     replaceChildren() { this.children = []; },
     get childElementCount() { return this.children.length; },
     get firstElementChild() { return {remove: () => this.children.shift()}; }
@@ -16,6 +17,7 @@ function element() {
 const elements = [...read('panel.html').matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)]
   .map(([tag, id]) => Object.assign(element(), {id, hidden: tag.includes('hidden'), reset() {}}));
 const ui = Object.fromEntries(elements.map(el => [el.id, el]));
+let focused;
 const calls = [];
 const replies = [];
 const limits = [];
@@ -138,7 +140,7 @@ async function test() {
   for (let i = 0; i < 61; i++) await send();
   assert.equal(ui.historial.childElementCount, 60);
   const drive = {id: 'serial:123', name: 'sda', transport: 'usb', size_bytes: 2**30,
-    smart: 'unknown', volumes: []};
+    smart: 'unknown', volumes: [], format_problem: 'Tiene contenido reconocible: ntfs'};
   async function scan(disks, assigned = {}, jobs = []) {
     replies.push([200, {disks, assigned}]);
     if (disks) replies.push(Array.isArray(jobs) ? [200, {jobs}] : [jobs]);
@@ -243,6 +245,60 @@ async function test() {
   await scan(saved, {}, [{...job, state: 'failed', error: 'disk_busy', recovery: 'restored'}]);
   assert.match(ui.trabajo.textContent, /en uso[^]*recuperado/);
   assert.equal(ui.library.value, '');
+  // El formateo pide serie y contraseña, y no guarda la contraseña.
+  await scan([drive]);
+  assert.match(ui.discos.children[0].children[1].children.at(-1).children[1].textContent, /No disponible · .*ntfs/);
+  assert.equal(ui.discos.children[0].childElementCount, 2);
+  await scan([{...drive, format_problem: null}]);
+  const start = ui.discos.children[0].children.at(-1);
+  assert.match(start.textContent, /Formatear sda/);
+  replies.push([200, {errors: ['Disco protegido.']}]);
+  await start.onclick();
+  assert.equal(ui.formateo.hidden, true);
+  assert.match(ui.trabajo.textContent, /protegido/);
+  const offer = {errors: [], issued: 7, format_id: 'f1', disk: {...drive, model: 'WD', serial: 'ABC123', interrupted: false}};
+  replies.push([200, offer]);
+  await start.onclick();
+  assert.equal(calls.at(-1).url, '/api/v1/storage/format/plan');
+  assert.equal(ui.formateo.hidden, false);
+  assert.equal(focused, ui.confirmar);
+  assert.match(ui.formateoDisco.textContent, /WD[^]*ABC123/);
+  assert.match(ui.formateoAviso.textContent, /no garantiza/);
+  ui.confirmar.value = 'c123';
+  ui.claveFormateo.value = 'clave incorrecta';
+  replies.push([403]);
+  await ui.formateo.onsubmit({preventDefault() {}});
+  assert.match(ui.aviso.textContent, /Contraseña incorrecta/);
+  assert.equal(ui.formateo.hidden, false);
+  assert.equal(ui.claveFormateo.value, '');
+  // Con el formateo en vuelo solo se puede salir, y la petición se conserva.
+  replies.push([202, {}, true]);
+  const erasing = ui.formateo.onsubmit({preventDefault() {}});
+  await tick();
+  const inFlight = calls.length;
+  await ui.actualizar.onclick();
+  assert.equal(calls.length, inFlight);
+  assert.equal(ui.cancelarFormateo.disabled, true);
+  replies.push([0]);
+  await ui.salir.onclick();
+  await erasing;
+  assert.equal(ui.cancelarFormateo.disabled, false);
+  replies.push([0]);
+  await ui.formateo.onsubmit({preventDefault() {}});
+  assert.match(ui.aviso.textContent, /no se hará dos veces/);
+  ui.claveFormateo.value = 'clave correcta';
+  const formatted = {id: 'j2', operation: 'storage.format', state: 'succeeded', finished_at: 1};
+  replies.push([202, {job: formatted}], [200, {disks: [drive], assigned: {}}], [200, {jobs: [formatted]}]);
+  await ui.formateo.onsubmit({preventDefault() {}});
+  assert.deepEqual(JSON.parse(calls.at(-3).options.body), {disk: 'serial:123', issued: 7, format_id: 'f1',
+    request_id: 'peticion-' + requests, confirm: 'c123', password: 'clave correcta'});
+  assert.equal(ui.formateo.hidden, true);
+  assert.equal(ui.confirmar.value, '');
+  assert.match(ui.trabajo.textContent, /Disco formateado/);
+  replies.push([200, offer]);
+  await start.onclick();
+  ui.cancelarFormateo.onclick();
+  assert.equal(ui.formateo.hidden, true);
   // Tras recargar la página, la lectura periódica sigue un trabajo en marcha.
   await scan(saved, {}, [job]);
   replies.push([200, {}], [200, {job: done}], [200, {disks: saved, assigned: {}}], [200, {jobs: [done]}]);

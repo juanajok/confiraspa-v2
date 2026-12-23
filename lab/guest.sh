@@ -3,7 +3,7 @@ set -euo pipefail
 grep -q 'systemd.unit=confitura-lab.service' /proc/cmdline || exit 1
 cd /lab
 umask 077
-trap 'echo LAB_FAIL line=$LINENO; journalctl -u dbus.service -u confitura.service -u confitura-executor.service -n 24 --no-pager; systemctl --no-block poweroff' ERR
+trap 'echo LAB_FAIL line=$LINENO; journalctl -u dbus.service -u confitura.service -u confitura-executor.service -u confitura-format.service -n 24 --no-pager; systemctl --no-block poweroff' ERR
 printf 'LAB_MODEL %s\n' "$(tr -d '\0' </proc/device-tree/model)"
 grep MemTotal /proc/meminfo
 uname -r
