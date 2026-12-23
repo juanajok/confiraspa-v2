@@ -253,6 +253,102 @@ def check_shared(library, roles):
     print("LAB_SHARED one role removed, all removed and mounted again")
 
 
+FORMAT = "confitura-format.service"
+BLANK = "serial:lab-blank"
+
+
+def blank():
+    """Disco de ensayo tal como lo ve el panel."""
+    return next(d for d in json.loads(call("/api/v1/storage"))["disks"] if d["id"] == BLANK)
+
+
+def request_format(confirm="lank", secret=None, expected=202):
+    result = json.loads(call("/api/v1/storage/format/plan", {"disk": BLANK}))
+    assert not result["errors"], result
+    body = {"disk": BLANK, "issued": result["issued"], "format_id": result["format_id"], "confirm": confirm,
+            "password": secret or Path("/lab/password").read_text(), "request_id": str(uuid.uuid4())}
+    content = call("/api/v1/storage/format", body, expected)
+    return json.loads(content)["job"]["id"] if expected == 202 else None
+
+
+def slow_format(seconds):
+    drop = RUN_UNITS / (FORMAT + ".d") / "lab.conf"
+    if seconds:
+        drop.parent.mkdir(exist_ok=True)
+        drop.write_text("[Service]\nBindReadOnlyPaths=/lab/slow.py:/run/lab-slow.py\nExecStart=\n"
+                        f"ExecStart=/usr/bin/python3 -BsE /run/lab-slow.py /var/lib/confitura-executor {seconds}\n")
+    else:
+        drop.unlink()
+    subprocess.run(["systemctl", "daemon-reload"], check=True)
+
+
+def wait_pause(count):
+    """Espera a que la unidad haya escrito la tabla y esté a punto de crear el sistema de archivos."""
+    for _ in range(120):
+        journal = subprocess.check_output(["journalctl", "-u", FORMAT, "-o", "cat", "--no-pager"], text=True)
+        if journal.count("Pausa de ensayo") == count:
+            return
+        time.sleep(1)
+    raise AssertionError("La unidad no llega a mkfs")
+
+
+def check_format(roles):
+    device = "/dev/" + blank()["name"]
+    problems = {d["id"]: d["format_problem"] for d in json.loads(call("/api/v1/storage"))["disks"]}
+    assert problems.pop(BLANK) is None and all(problems.values()), problems
+    assert json.loads(call("/api/v1/storage/format/plan", {"disk": "serial:lab-data"}))["errors"]
+    # Sin petición la unidad no hace nada.
+    subprocess.run(["systemctl", "start", FORMAT], check=True)
+    assert blank()["table"] is None
+    request_format(secret="contraseña incorrecta", expected=403)
+    job = follow(request_format("nada"))
+    assert outcome(job) == ("failed", "confirm_mismatch", "not_needed"), job
+    # Partición cuya tabla se ha borrado: udev no la ve, la lectura directa sí.
+    subprocess.run(["mkfs.ext4", "-q", "-E", "offset=1048576", device, "100M"], check=True)
+    subprocess.run(["udevadm", "settle"], check=True)
+    assert blank()["format_problem"] is None
+    job = follow(request_format())
+    assert outcome(job) == ("failed", "disk_has_content", "not_needed"), job
+    subprocess.run(["dd", "if=/dev/zero", "of=" + device, "bs=1M", "count=110", "conv=fsync", "status=none"], check=True)
+    subprocess.run(["udevadm", "settle"], check=True)
+    print("LAB_FORMAT rejected and untouched")
+    held = os.open(device, os.O_RDONLY | os.O_EXCL)
+    job = follow(request_format())
+    os.close(held)
+    assert outcome(job) == ("failed", "disk_busy", "not_needed"), job
+    print("LAB_FORMAT busy disk rejected")
+    slow_format(600)
+    job = request_format()
+    wait_pause(1)
+    subprocess.run(["systemctl", "kill", "--signal=KILL", FORMAT], check=True)
+    job = follow(job)
+    assert outcome(job) == ("failed", "format_failed", "repeat"), job
+    subprocess.run(["udevadm", "settle"], check=True)
+    plan = json.loads(call("/api/v1/storage/format/plan", {"disk": BLANK}))
+    assert plan["disk"]["interrupted"], (plan, blank())
+    print("LAB_FORMAT interrupted and offered again")
+    slow_format(20)
+    job = request_format()
+    wait_pause(2)
+    subprocess.run(["systemctl", "kill", "--signal=KILL", EXECUTOR], check=True)
+    job = follow(job)
+    assert outcome(job) == ("succeeded", None, "not_needed"), job
+    slow_format(None)
+    disk = blank()
+    volume, = disk["volumes"]
+    assert (volume["filesystem"], volume["label"], volume["partlabel"]) == ("ext4", "confitura", "confitura"), disk
+    assert volume["unavailable"] is None and "ext4" in disk["format_problem"], disk
+    assert json.loads(call("/api/v1/storage/format/plan", {"disk": BLANK}))["errors"]
+    print("LAB_FORMAT executor killed and format completed")
+    backup = {"backup": {"uuid": volume["uuid"], "disk": BLANK}}
+    job = follow(request_change({**roles, **backup}))
+    assert outcome(job) == ("succeeded", None, "not_needed"), job
+    Path("/media/Backup/copia").write_text("x")
+    job = follow(request_change(roles))
+    assert outcome(job) == ("succeeded", None, "not_needed"), job
+    print("LAB_FORMAT mounted as backup")
+
+
 def cut_power(roles):
     """Deja un cambio a medias y corta la máquina sin sincronizar los discos."""
     job = follow(request_change({}))
@@ -311,6 +407,7 @@ call("/api/v1/storage", expected=401)
 call("/api/v1/storage/plan", {"roles": {}}, 401)
 call("/api/v1/jobs", expected=401)
 call("/api/v1/storage/apply", {"roles": {}}, 401)
+call("/api/v1/storage/format", {"disk": "x"}, 401)
 if stage != "repeat":
     # El arranque de ensayo omite el disparo inicial de udev, que publica los UUID.
     subprocess.run(["udevadm", "trigger", "--subsystem-match=block", "--action=add"], check=True)
@@ -360,6 +457,7 @@ if extra:
     if stage == "setup":
         check_apply(single)
         check_shared(single, choice)
+        check_format(choice)
     elif stage == "cut":
         cut_power(choice)
     elif stage == "reboot":

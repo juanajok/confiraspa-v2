@@ -38,6 +38,7 @@ class StorageTests(unittest.TestCase):
         self.assertTrue(sd["protected"])
         self.assertFalse(usb["protected"])
         self.assertEqual(nvme["id"], "wwn:eui.123")
+        self.assertEqual((sd["serial"], usb["serial"], usb["table"], usb["read_only"]), ("1234567", "case1", None, False))
         self.assertEqual(nvme["smart"], "unknown")
         self.assertEqual(nvme["size_bytes"], 2**35)
 

@@ -68,6 +68,8 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.get("/api/v1/storage")).status, 401)
         self.assertEqual((await self.post("../storage/plan", roles={})).status, 401)
         self.assertEqual((await self.post("../storage/apply", roles={})).status, 401)
+        self.assertEqual((await self.post("../storage/format/plan", disk="x")).status, 401)
+        self.assertEqual((await self.post("../storage/format", disk="x")).status, 401)
         self.assertEqual((await self.get("/api/v1/jobs")).status, 401)
         self.assertEqual((await self.get("/api/v1/jobs/" + "0" * 16)).status, 401)
         args = dict(code=self.code, password=self.password)
@@ -120,6 +122,38 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
                 pass
             executor.peers = {}
             self.assertEqual((await self.get("/api/v1/jobs")).status, 503)
+
+    async def test_format(self):
+        await self.post("setup", code=self.code, password=self.password)
+        for bad in ({}, {"disk": 1}, {"disk": "x", "y": 1}):
+            self.assertEqual((await self.post("../storage/format/plan", **bad)).status, 400)
+        result = await (await self.post("../storage/format/plan", disk="serial:no-existe")).json()
+        self.assertTrue(result["errors"])
+        received = []
+
+        def parse(args):
+            received.append(args)
+            return args, {}
+
+        operation = Operation((), parse, lambda params, step, job: None, None)
+        executor = Executor(self.state, {os.getuid(): "panel"}, {"storage.format": operation}, ())
+        body = {"disk": "serial:x", "issued": 1, "format_id": "a" * 64, "confirm": "x", "request_id": str(uuid.uuid4())}
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(self.state / "executor.sock"))
+            listener.listen()
+            threading.Thread(target=executor.serve, args=(listener,), daemon=True).start()
+            self.assertEqual((await self.post("../storage/format", **body)).status, 400)
+            for wrong in (self.password + "x", "corta", None, 1):
+                self.assertEqual((await self.post("../storage/format", **body, password=wrong)).status, 403)
+            self.assertEqual(received, [])
+            self.assertEqual((await self.post("../storage/format", **body, password=self.password)).status, 202)
+            with executor.busy:
+                pass
+            # La contraseña no llega al ejecutor.
+            self.assertEqual(received, [{k: v for k, v in body.items() if k != "request_id"}])
+            for _ in range(7):
+                await self.post("../storage/format", **body, password=self.password + "x")
+            self.assertEqual((await self.post("../storage/format", **body, password=self.password)).status, 429)
 
     async def test_lifecycle(self):
         args = dict(code=self.code, password=self.password)

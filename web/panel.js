@@ -38,6 +38,7 @@ function showForm(first) {
   ui.lecturaDiscos.textContent = '';
   ui.funciones.hidden = true;
   clearPlan();
+  clearFormat();
   edited.clear();
   jobId = null;
   ui.trabajo.textContent = '';
@@ -212,10 +213,13 @@ let choices = new Map();
 let absent = {};
 let pending = null;
 let jobId = null;
+let formatTarget = null;
+let formatting = null;
 const edited = new Set();
 const steps = {check: 'Revisando los discos', save: 'Guardando una copia de /etc/fstab',
   unmount: 'Desmontando', protect: 'Preparando las carpetas', write: 'Escribiendo /etc/fstab',
   mount: 'Comprobando y montando los discos. Con discos grandes puede tardar varios minutos',
+  format: 'Formateando. No desconectes el disco ni apagues el equipo',
   verify: 'Verificando', restore: 'Recuperando el estado anterior'};
 const failures = {
   plan_changed: 'Los discos o /etc/fstab han cambiado desde la vista previa. Vuelve a consultarlos.',
@@ -231,8 +235,15 @@ const failures = {
   volume_has_files: 'El disco tiene archivos fuera de las carpetas Biblioteca y Descargas. Muévelos antes de compartirlo.',
   volume_folder_failed: 'No se han podido preparar las carpetas Biblioteca y Descargas dentro del disco.',
   verify_failed: 'El disco montado no es el esperado.',
+  format_expired: 'La confirmación ha caducado. Vuelve a empezar.',
+  disk_changed: 'El disco ha cambiado desde la confirmación.',
+  confirm_mismatch: 'Los caracteres no coinciden con el número de serie.',
+  disk_unreadable: 'No se puede leer el disco.',
+  disk_has_content: 'El disco tiene contenido que la vista previa no detectaba.',
+  format_failed: 'El formateo ha fallado.',
   interrupted: 'El cambio se interrumpió, por ejemplo por un corte de luz.'};
 const recoveries = {not_needed: 'No se ha cambiado nada.', restored: 'Se ha recuperado el estado anterior.',
+  repeat: 'El disco ha quedado a medias. Hay que repetir el formateo.',
   manual: 'Hay que revisarlo por SSH. La copia de /etc/fstab está en /var/lib/confitura-executor/storage.'};
 
 function clearPlan() {
@@ -241,10 +252,17 @@ function clearPlan() {
   ui.cambios.hidden = ui.aplicar.hidden = true;
 }
 
+function clearFormat() {
+  formatTarget = formatting = null;
+  ui.formateo.hidden = true;
+  ui.confirmar.value = ui.claveFormateo.value = '';
+}
+
 function showJob(job) {
   jobId = job.state === 'running' ? job.id : null;
   if (jobId) ui.trabajo.textContent = (steps[job.step] || 'Empezando') + '…';
-  else if (job.state === 'succeeded') ui.trabajo.textContent = 'Cambios aplicados · ' +
+  else if (job.state === 'succeeded') ui.trabajo.textContent =
+    (job.operation === 'storage.format' ? 'Disco formateado' : 'Cambios aplicados') + ' · ' +
     new Date(job.finished_at * 1000).toLocaleString('es');
   else ui.trabajo.textContent = 'El último cambio ha fallado · ' + new Date(job.finished_at * 1000).toLocaleString('es') +
     '\n' + (failures[job.error] || 'Error interno.') + '\n' + recoveries[job.recovery];
@@ -262,6 +280,39 @@ async function applyMounts() {
   if (!pending) return;
   const {job} = await api('storage/apply', pending);
   clearPlan();
+  await watchJob(job);
+}
+
+async function previewFormat() {
+  const id = formatTarget;
+  clearFormat();
+  const {errors, disk, issued, format_id} = await api('storage/format/plan', {disk: id});
+  if (errors.length) {
+    ui.trabajo.textContent = 'No se puede formatear.\n' + errors.join('\n');
+    return;
+  }
+  // Repetir la petición tras un corte de red devuelve el mismo trabajo.
+  formatting = {disk: id, issued, format_id, request_id: crypto.randomUUID()};
+  ui.formateoDisco.textContent = [(types[disk.transport] || disk.transport) + ' · ' + disk.name,
+    disk.model || 'Modelo sin datos', size(disk.size_bytes), 'Número de serie ' + disk.serial].join('\n');
+  ui.formateoAviso.textContent = (disk.interrupted ? 'Un formateo anterior quedó a medias en este disco.'
+    : 'No se reconoce el contenido del disco. Eso no garantiza que no tenga datos: un volumen cifrado o una ' +
+      'tabla de particiones borrada dan el mismo resultado.') +
+    ' Se borrará todo y no se podrá recuperar. La confirmación caduca a los 5 minutos.';
+  ui.formateo.hidden = false;
+  ui.confirmar.focus();
+}
+
+async function formatDisk() {
+  if (!formatting) return;
+  const body = {...formatting, confirm: ui.confirmar.value.trim(), password: ui.claveFormateo.value};
+  ui.claveFormateo.value = '';
+  const {job} = await api('storage/format', body);
+  clearFormat();
+  await watchJob(job);
+}
+
+async function watchJob(job) {
   showJob(job);
   // Un montaje normal tarda segundos. Si se alarga, lo sigue la lectura periódica.
   for (let i = 0; i < 20 && jobId; i++) {
@@ -334,6 +385,7 @@ async function previewMounts() {
 async function readDisks() {
   ui.lecturaDiscos.textContent = 'Consultando discos…';
   clearPlan();
+  clearFormat();
   let disks, assigned;
   try {
     ({disks, assigned} = await api('storage'));
@@ -362,6 +414,18 @@ async function readDisks() {
         !disk.protected && v.unavailable && 'No asignable · ' + v.unavailable].filter(Boolean).join('\n'));
     }
     if (!disk.volumes.length) row(list, 'Volúmenes', 'Sin detectar');
+    if (!disk.protected && disk.format_problem) row(list, 'Formateo', 'No disponible · ' + disk.format_problem);
+    if (!disk.format_problem) {
+      const button = document.createElement('button');
+      button.className = 'btn sec';
+      button.textContent = 'Formatear ' + disk.name + '…';
+      button.onclick = () => {
+        if (busy) return;
+        formatTarget = disk.id;
+        return run(previewFormat);
+      };
+      card.append(button);
+    }
     if (disk.id) {
       knownDisks.delete(disk.id);
       knownDisks.set(disk.id, title.textContent);
@@ -388,7 +452,7 @@ async function readDisks() {
     ui.trabajo.textContent = 'El ejecutor no responde. Se pueden consultar los discos, pero no aplicar cambios.';
     return;
   }
-  const last = jobs.find(job => job.operation === 'storage.apply');
+  const last = jobs.find(job => ['storage.apply', 'storage.format'].includes(job.operation));
   if (last) showJob(last);
   else ui.trabajo.textContent = '';
 }
@@ -400,7 +464,7 @@ async function start() {
 }
 
 function lockButtons(value) {
-  for (const id of ['aplicar', 'previsualizar', 'consultarDiscos', 'entrar', 'actualizar', 'salir']) ui[id].disabled = value;
+  for (const id of ['formatear', 'cancelarFormateo', 'aplicar', 'previsualizar', 'consultarDiscos', 'entrar', 'actualizar', 'salir']) ui[id].disabled = value;
 }
 
 async function run(action) {
@@ -418,11 +482,13 @@ async function run(action) {
       bands.forEach((_, i) => band(i, 'unknown', 'Sin conexión'));
       ui.alarmas.textContent = '';
     }
-    if (error.message === '401' && [refresh, readDisks, previewMounts, applyMounts].includes(action)) {
+    if (error.message === '401' && [refresh, readDisks, previewMounts, applyMounts, previewFormat, formatDisk].includes(action)) {
       showForm(false);
       ui.aviso.textContent = 'Tu sesión ha caducado.';
     } else if (error.message === '401') {
       ui.aviso.textContent = setup ? 'Código incorrecto o caducado. Repite el instalador para renovarlo.' : 'Contraseña incorrecta.';
+    } else if (error.message === '403' && action === formatDisk) {
+      ui.aviso.textContent = 'Contraseña incorrecta. No se ha formateado nada.';
     } else if (error.message === '409') {
       ui.aviso.textContent = 'Hay otro cambio o una instalación en curso. No se ha aplicado nada.';
     } else if (error.message === '429') {
@@ -461,6 +527,11 @@ for (const role of roles) {
   };
 }
 ui.aplicar.onclick = () => run(applyMounts);
+ui.formateo.onsubmit = event => {
+  event.preventDefault();
+  return run(formatDisk);
+};
+ui.cancelarFormateo.onclick = clearFormat;
 ui.salir.onclick = () => run(async () => {
   await api('auth/logout', {});
   showForm(false);

@@ -10,7 +10,7 @@ El propietario instala Raspberry Pi OS, ejecuta un comando por SSH y continúa e
 | [Panel local](../web/panel.html) | Consulta real por HTTPS con `panel.js` y los estilos de Horizonte | No carga la simulación. |
 | [Instalador](../deploy/install.sh) | Despliega la unidad de systemd y prepara el alta | Pendiente de validar en una Pi física. |
 | [API](../src/confitura/server.py) | aiohttp sirve los archivos del panel y la API autenticada | Cuenta única en SQLite, sesiones en memoria. Consulta los trabajos al ejecutor. |
-| [Ejecutor](../src/confitura/executor.py) | Proceso root separado que aplica los montajes autorizados, guarda el historial y responde por un socket local | Solo modifica el bloque de Confitura en `fstab` y sus montajes. |
+| [Ejecutor](../src/confitura/executor.py) | Proceso root separado que aplica los montajes y formateos autorizados, guarda el historial y responde por un socket local | Solo modifica el bloque de Confitura en `fstab` y sus montajes. [Formatea](ejecutor.md#formatear) con una unidad aparte y solo discos sin contenido reconocible. |
 | [src/confitura/](../src/confitura/system.py) | Lectura local de Linux y salida JSON por terminal | Solo consulta Linux, iproute2 y systemd. |
 | [forge/](../forge/catalog.json) | Catálogo y compilación del manifiesto v1 | F0 aplica nombre y zona horaria. Deja pendientes servicios, discos y copias. |
 | [spike/](../spike/README.md) | Experimento de API, socket Unix y trabajos en SQLite | Los procesos de prueba comparten usuario. Queda fuera del despliegue. |
@@ -73,6 +73,8 @@ El [panel de lectura](instalacion.md) implementa los tres primeros pasos. La API
 - Un identificador duplicado o ausente se considera ambiguo. El navegador recuerda hasta 64 identificadores en la pestaña y señala las desconexiones al volver a consultar. Un cambio de nombre del dispositivo conserva la identidad. Una lectura ambigua impide confirmar nuevas desconexiones.
 - Se protegen los discos que contengan la raíz, incluso detrás de otras capas, comparando el número de dispositivo y el montaje de `/`. También se protege el disco de arranque montado en `/boot` o `/boot/firmware`, que puede ser distinto. Si la raíz no se puede localizar, todos se muestran protegidos. El ejecutor repite la identificación antes de escribir.
 - SMART usa las propiedades [ATA](https://storaged.org/doc/udisks2-api/latest/gdbus-org.freedesktop.UDisks2.Drive.Ata.html) y [NVMe](https://storaged.org/doc/udisks2-api/latest/gdbus-org.freedesktop.UDisks2.NVMe.Controller.html) de UDisks2 si ya está activo. «Datos disponibles» significa que existe una lectura previa. La salud del disco queda sin evaluar. La imagen Lite puede mostrar «Sin datos». El panel no inicia el servicio ni solicita pruebas físicas.
+
+- Cada disco incluye modelo, número de serie y `format_problem`, el motivo por el que no se puede [formatear](ejecutor.md#formatear), o `null`.
 
 ## Vista previa de montajes
 

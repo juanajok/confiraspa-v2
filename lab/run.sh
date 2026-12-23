@@ -11,7 +11,7 @@ profile=${1:-pi3-1}
 umask 077
 exec 8>base.lock
 flock -n -s 8 || { echo 'Se está preparando la imagen.' >&2; exit 1; }
-for file in deploy/{install.sh,confitura,confitura.service,confitura-executor.service,confitura-executor.socket} src/confitura/{__init__,__main__,client,executor,jobs,mounts,server,storage,system,apply}.py web/{panel.html,panel.css,panel.js,horizonte.css}; do
+for file in deploy/{install.sh,confitura,confitura.service,confitura-executor.service,confitura-executor.socket,confitura-format.service} src/confitura/{__init__,__main__,client,executor,formatting,jobs,mounts,server,storage,system,apply}.py web/{panel.html,panel.css,panel.js,horizonte.css}; do
     if ! cmp -s "$repo/$file" "payload/$file"; then
         echo "La imagen no contiene la versión actual de $file. Ejecuta bash lab/build.sh." >&2
         exit 1
@@ -35,8 +35,11 @@ if [[ $machine == virt ]]; then
     # Disco de datos desechable para la vista previa de montajes.
     truncate -s 64M "$dir/data"
     /usr/sbin/mkfs.ext4 -q -L lab-datos -U 11111111-1111-4111-8111-111111111111 "$dir/data"
+    # Disco sin contenido para el formateo.
+    truncate -s 256M "$dir/blank"
     # Linux numera los discos virtio en orden inverso. El último debe ser vda, que monta lab/init.
-    args+=(-drive "file=$dir/data,if=none,id=data,format=raw" -device "virtio-blk-device,drive=data,serial=lab-data"
+    args+=(-drive "file=$dir/blank,if=none,id=blank,format=raw" -device "virtio-blk-device,drive=blank,serial=lab-blank"
+           -drive "file=$dir/data,if=none,id=data,format=raw" -device "virtio-blk-device,drive=data,serial=lab-data"
            -device "virtio-blk-device,drive=lab")
     cmd="console=ttyAMA0 root=/dev/vda2"
 else
