@@ -2,13 +2,17 @@
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(el => [el.id, el]));
 let setup = false;
 let timer;
-let busy = false;
+// Petición en curso: {kind, controller}. Entrar y salir interrumpen una lectura, nunca al revés.
+let task = null;
 let previous = null;
+let lowMemorySince = null;
 const fields = ['tiempo', 'ram', 'ramDetalle', 'disco', 'discoDetalle', 'cpu', 'frecuencia',
   'temperatura', 'modelo', 'revision', 'sistema', 'kernel', 'swap', 'zram'];
 
 async function api(path, body) {
-  const options = {signal: AbortSignal.timeout(10000)};
+  const {controller} = task;
+  AbortSignal.timeout(10000).addEventListener('abort', () => controller.abort());
+  const options = {signal: controller.signal};
   if (body) {
     options.method = 'POST';
     options.headers = {'Content-Type': 'application/json', 'X-Confitura': '1'};
@@ -31,13 +35,40 @@ function showForm(first) {
   ui.detalle.textContent = first
     ? 'El código caduca en 15 minutos. Elige una contraseña de al menos 12 caracteres.'
     : 'Usa la contraseña de administración de Confitura.';
-  ui.entrar.textContent = first ? 'Crear cuenta y entrar' : 'Entrar';
-  previous = null;
-  networkSample = null;
+  enterLabel();
+  forget();
   ui.diagnostico.hidden = true;
   bands.forEach((_, i) => band(i, '', ''));
   for (const id of ['historial', 'interfaces', 'servicios', 'temporizadores']) ui[id].replaceChildren();
-  for (const id of [...fields, 'alarmas', 'calor', 'tension', 'limite']) ui[id].textContent = '';
+  for (const id of [...fields, 'calor', 'tension', 'limite', 'espacio', 'memoria']) ui[id].textContent = '';
+  showAlarms([]);
+}
+
+function enterLabel() {
+  ui.entrar.textContent = setup ? 'Crear cuenta y entrar' : 'Entrar';
+}
+
+function forget() {
+  previous = null;
+  networkSample = null;
+  lowMemorySince = null;
+}
+
+// Las regiones vivas se anuncian al cambiar: no se reescribe un texto idéntico.
+function notice(text) {
+  if (ui.aviso.textContent !== text) ui.aviso.textContent = text;
+}
+
+let shownAlarms = '';
+function showAlarms(texts) {
+  if (shownAlarms === texts.join('\n')) return;
+  shownAlarms = texts.join('\n');
+  ui.alarmas.replaceChildren();
+  for (const text of texts) {
+    const item = document.createElement('li');
+    item.textContent = text;
+    ui.alarmas.append(item);
+  }
 }
 
 function size(value) {
@@ -46,8 +77,12 @@ function size(value) {
     + (gib ? ' GiB' : ' MiB');
 }
 
+function percent(used, total) {
+  return total && used != null ? Math.round(100 * used / total) : null;
+}
+
 function metric(id, used, total) {
-  ui[id].textContent = total ? Math.round(100 * used / total) + ' %' : 'Sin datos';
+  ui[id].textContent = total ? percent(used, total) + ' %' : 'Sin datos';
   ui[id + 'Detalle'].textContent = total ? size(used) + ' de ' + size(total) : '';
 }
 
@@ -72,6 +107,23 @@ function swapUsage(sample) {
 const bands = ['salud', 'enlace', 'unidades', 'tareas'];
 const labels = {active: 'Activo', inactive: 'Inactivo', stopped: 'Parado por ti',
   failed: 'Fallo', unknown: 'Sin datos'};
+// Nombre para la familia y consecuencia de que la unidad no funcione.
+const names = {
+  'confitura.service': ['Panel Confitura', 'Este panel puede dejar de responder.'],
+  'ssh.service': ['Acceso remoto (SSH)', 'No podrás entrar en la Raspberry por SSH.'],
+  'smbd.service': ['Carpetas compartidas (Samba)', 'No podrás abrir las carpetas desde otros equipos.'],
+  'plexmediaserver.service': ['Plex', 'No podrás ver tu biblioteca en Plex.'],
+  'transmission-daemon.service': ['Transmission', 'Sus descargas están detenidas.'],
+  'amule-daemon.service': ['aMule', 'Sus descargas están detenidas.'],
+  'sonarr.service': ['Sonarr', 'No buscará episodios nuevos.'],
+  'radarr.service': ['Radarr', 'No buscará películas nuevas.'],
+  'apt-daily.timer': ['Búsqueda de actualizaciones', 'La Raspberry no comprobará si hay actualizaciones.'],
+  'apt-daily-upgrade.timer': ['Instalación de actualizaciones', 'Las actualizaciones automáticas no se instalarán.']
+};
+const DISK_WARN = 85;
+const DISK_URGENT = 95;
+const MEMORY_WARN = 90;
+const MEMORY_SECONDS = 60;
 let networkSample;
 
 function band(index, status, message) {
@@ -90,6 +142,7 @@ function row(parent, ...values) {
     line.append(cell);
   });
   parent.append(line);
+  return line;
 }
 
 function rate(bytes, seconds) {
@@ -127,40 +180,85 @@ function units(services, timers) {
   const list = timers ? ui.temporizadores : ui.servicios;
   list.replaceChildren();
   const entries = Object.entries(services || {}).filter(([name]) => name.endsWith(timers ? '.timer' : '.service'));
-  for (const [name, state] of entries) row(list, name, labels[state]);
+  const down = [];
+  for (const [name, state] of entries) {
+    const [label, effect] = names[name] || [name, ''];
+    const line = row(list, label, labels[state]);
+    if (state !== 'failed' && state !== 'inactive') continue;
+    line.className = 'warn';
+    const short = label + (state === 'failed' ? ': ha fallado' : ': no está en marcha');
+    down.push({name, short, text: (short + '. ' + effect).trim()});
+  }
   const states = entries.map(([, state]) => state);
   const index = timers ? 3 : 2;
   if (!states.length) row(list, 'Estado', 'Sin datos');
-  if (states.includes('failed')) band(index, 'warn', 'Fallo en systemd');
-  else if (states.includes('inactive')) band(index, 'warn', 'Hay unidades inactivas');
+  if (down.length) band(index, 'warn', down.length === 1 ? down[0].short : down.length + ' necesitan atención');
   else if (!states.length || states.includes('unknown')) band(index, 'unknown', 'Sin datos completos');
   else band(index, 'ok', (timers ? 'APT · ' : '') + states.filter(s => s === 'active').length +
     ' activos' + (states.includes('stopped') ? ' · con paradas solicitadas' : ''));
+  return down;
+}
+
+function check(id, value, alarm) {
+  ui[id].textContent = value == null ? 'Sin datos' : value ? 'Alerta' : 'Sin alerta';
+  ui[id].className = value ? 'warn' : '';
+  return value ? [alarm] : [];
+}
+
+function memoryLow(used, time) {
+  if (used == null || used < MEMORY_WARN || time == null) {
+    lowMemorySince = null;
+    return used == null ? null : false;
+  }
+  lowMemorySince ??= time;
+  return time - lowMemorySince >= MEMORY_SECONDS;
 }
 
 function diagnose(data) {
   ui.diagnostico.hidden = false;
-  const heat = data.temperature_c == null ? null : data.temperature_c >= 80;
+  const degrees = data.temperature_c;
+  const heat = degrees == null ? null : degrees >= 80;
   const {undervoltage, thermal_limit} = data.alerts || {};
-  const alarms = [];
-  for (const [id, value, warning] of [['calor', heat, 'Temperatura de 80 °C o más'],
-    ['tension', undervoltage, 'Baja tensión'], ['limite', thermal_limit, 'Frecuencia limitada por calor']]) {
-    ui[id].textContent = value == null ? 'Sin datos' : value ? 'Alerta' : 'Sin alerta';
-    if (value) alarms.push(warning);
-  }
-  ui.alarmas.textContent = alarms.join(' · ');
-  const missing = [heat, undervoltage, thermal_limit].some(v => v == null);
-  if (alarms.length) band(0, 'warn', 'Revisar sensores');
-  else if (missing) band(0, 'unknown', 'Sin datos completos');
-  else band(0, 'ok', 'Sensores sin alertas');
+  const disk = percent(data.root_disk?.used_bytes, data.root_disk?.total_bytes);
+  const full = disk == null ? null : disk >= DISK_WARN;
+  const memory = percent(data.memory?.total_bytes - data.memory?.available_bytes, data.memory?.total_bytes);
+  const low = memoryLow(memory, data.sample_seconds);
+  const alarms = [
+    ...check('espacio', full, disk >= DISK_URGENT
+      ? {short: 'Disco casi lleno (' + disk + ' %)',
+        text: 'El disco del sistema está casi lleno (' + disk + ' %). Libera espacio cuanto antes: las aplicaciones pueden dejar de funcionar.'}
+      : {short: 'Queda poco espacio (' + disk + ' %)',
+        text: 'Queda poco espacio en el disco del sistema (' + disk + ' % ocupado). Borra o mueve archivos que no necesites.'}),
+    ...check('memoria', low, {short: 'Memoria casi agotada (' + memory + ' %)',
+      text: 'La memoria lleva más de un minuto casi agotada (' + memory + ' %). La Raspberry puede ir lenta. Cierra alguna aplicación que no uses.'}),
+    ...check('calor', heat, {short: 'Temperatura alta',
+      text: 'La Raspberry está muy caliente (' + degrees?.toLocaleString('es') + ' °C). Despeja la ventilación y comprueba el ventilador, si tiene.'}),
+    ...check('tension', undervoltage, {short: 'Recibe poca corriente',
+      text: 'La Raspberry recibe poca corriente. Usa el cargador oficial y revisa el cable.'}),
+    ...check('limite', thermal_limit, {short: 'Más lenta por el calor',
+      text: 'La Raspberry ha bajado su velocidad para no calentarse más. Mejora la ventilación.'})
+  ];
+  ui.disco.className = full ? 'warn' : '';
+  ui.ram.className = low ? 'warn' : '';
+  if (alarms.length) band(0, 'warn', alarms.length === 1 ? alarms[0].short : alarms.length + ' avisos');
+  else if ([full, low, heat, undervoltage, thermal_limit].some(v => v == null)) band(0, 'unknown', 'Sin datos completos');
+  else band(0, 'ok', 'Sin alertas');
   network(data);
-  units(data.services, false);
-  units(data.services, true);
-  for (const id of bands.slice(1)) {
-    if (ui[id].className === 'warn') alarms.push(({enlace: 'Red', unidades: 'Servicios', tareas: 'APT'})[id] + ' · ' + ui[id].textContent);
+  if (ui.enlace.className === 'warn') {
+    alarms.push({short: 'Red: ' + ui.enlace.textContent,
+      text: 'La Raspberry no detecta conexión con tu red. Revisa el cable o el wifi.'});
   }
+  const down = [...units(data.services, false), ...units(data.services, true)];
+  alarms.push(...down);
+  const texts = alarms.map(alarm => alarm.text);
+  if (down.length) {
+    texts.push('Si no lo has parado tú, prueba a reiniciar la Raspberry. Si sigue igual, pide ayuda e indica: ' +
+      down.map(unit => unit.name).join(', ') + '.');
+  }
+  showAlarms(texts);
   row(ui.historial, new Date().toLocaleTimeString('es'), ui.cpu.textContent, ui.ram.textContent,
-    ui.temperatura.textContent, alarms.join(' · ') || (bands.some(id => ui[id].className === 'unknown') ? 'Datos parciales' : '—'));
+    ui.temperatura.textContent, alarms.map(alarm => alarm.short).join(' · ') ||
+      (bands.some(id => ui[id].className === 'unknown') ? 'Datos parciales' : '—'));
   if (ui.historial.childElementCount > 60) ui.historial.firstElementChild.remove();
 }
 
@@ -168,7 +266,6 @@ async function refresh() {
   const data = await api('system');
   ui.estado.hidden = ui.salir.hidden = ui.acciones.hidden = false;
   ui.acceso.hidden = true;
-  ui.actualizar.textContent = 'Actualizar';
   ui.titulo.textContent = data.hostname || 'Nombre sin datos';
   ui.parte.textContent = 'Última lectura · ' + new Date().toLocaleString('es');
   ui.detalle.textContent = 'Estado del servidor · Lectura cada 15 segundos';
@@ -195,37 +292,76 @@ async function start() {
   else showForm(session.setup);
 }
 
-async function run(action) {
-  if (busy) return;
-  busy = true;
+function explain(kind, status) {
+  if (kind === 'salir') return 'No se ha podido cerrar la sesión. Puede que siga abierta: vuelve a intentarlo.';
+  if (kind === 'entrar') {
+    if (status === 401) {
+      return setup ? 'El código no coincide. Revísalo: son 16 caracteres, con números y letras minúsculas.' : 'Contraseña incorrecta.';
+    }
+    if (status === 410) return 'El código ha caducado. Vuelve a ejecutar el instalador por SSH para obtener otro.';
+    if (status === 429) return 'Demasiados intentos. Espera un minuto y vuelve a probar.';
+    return status ? 'La Raspberry ha respondido con un error. Vuelve a intentarlo.'
+      : 'La Raspberry no responde. Comprueba que está encendida y vuelve a intentarlo.';
+  }
+  if (ui.estado.hidden) {
+    return status ? 'La Raspberry responde, pero el panel aún no está listo. Se volverá a intentar solo.'
+      : 'No se puede conectar con la Raspberry. Puede estar arrancando: se volverá a intentar solo.';
+  }
+  return (status ? 'La Raspberry responde, pero no ha podido leer su estado.' : 'No hay conexión con la Raspberry.') +
+    ' Los datos no están actualizados. Se volverá a intentar solo.';
+}
+
+function failed(kind, status) {
+  if (kind === 'entrar' && status === 409) {
+    // Otra pestaña ha creado la cuenta, o el servidor se ha reiniciado sin ella.
+    showForm(!setup);
+    return notice(setup ? 'Todavía no hay ninguna cuenta. Créala con el código de la terminal.'
+      : 'La cuenta ya está creada. Inicia sesión con tu contraseña.');
+  }
+  if (kind === 'leer' || kind === 'auto') {
+    if (status === 401) {
+      showForm(false);
+      return notice('Tu sesión ha caducado.');
+    }
+    forget();
+    if (!ui.estado.hidden) {
+      bands.forEach((_, i) => band(i, 'unknown', status ? 'Sin datos' : 'Sin conexión'));
+      showAlarms([]);
+    }
+    ui.acciones.hidden = false;
+  }
+  notice(explain(kind, status));
+}
+
+// kind: auto (temporizador), leer (Actualizar), entrar o salir.
+async function run(action, kind) {
+  if (task) {
+    if (kind === 'auto' || kind === task.kind || task.kind === 'entrar' || task.kind === 'salir') return;
+    task.controller.abort();
+  }
+  const own = task = {kind, controller: new AbortController()};
   clearTimeout(timer);
-  ui.entrar.disabled = ui.actualizar.disabled = ui.salir.disabled = true;
+  // Los botones no se desactivan: hacerlo quita el foco a quien usa el teclado.
+  enterLabel();
+  if (kind === 'entrar') ui.entrar.textContent = 'Comprobando…';
+  if (kind === 'leer') ui.actualizar.textContent = 'Actualizando…';
+  if (kind !== 'auto') notice('');
+  let retry = false;
   try {
     await action();
-    ui.aviso.textContent = '';
+    if (task === own) notice('');
   } catch (error) {
-    previous = null;
-    networkSample = null;
-    if (!ui.estado.hidden) {
-      bands.forEach((_, i) => band(i, 'unknown', 'Sin conexión'));
-      ui.alarmas.textContent = '';
-    }
-    if (error.message === '401' && action === refresh) {
-      showForm(false);
-      ui.aviso.textContent = 'Tu sesión ha caducado.';
-    } else if (error.message === '401') {
-      ui.aviso.textContent = setup ? 'Código incorrecto o caducado. Repite el instalador para renovarlo.' : 'Contraseña incorrecta.';
-    } else if (error.message === '429') {
-      ui.aviso.textContent = 'Demasiados intentos. Espera un minuto.';
-    } else {
-      ui.aviso.textContent = 'No se pudo completar la petición. Los datos no están actualizados.';
-      ui.acciones.hidden = false;
-      ui.actualizar.textContent = 'Reintentar';
-    }
+    if (task !== own) return;
+    retry = own.kind === 'leer' || own.kind === 'auto';
+    failed(own.kind, Number(error.message) || 0);
   } finally {
-    busy = false;
-    ui.entrar.disabled = ui.actualizar.disabled = ui.salir.disabled = false;
-    if (!ui.estado.hidden) timer = setTimeout(() => run(refresh), 15000);
+    if (task === own) {
+      task = null;
+      enterLabel();
+      ui.actualizar.textContent = retry ? 'Reintentar' : 'Actualizar';
+      if (!ui.estado.hidden) timer = setTimeout(() => run(refresh, 'auto'), 15000);
+      else if (ui.acceso.hidden) timer = setTimeout(() => run(start, 'auto'), 5000);
+    }
   }
 }
 
@@ -236,17 +372,22 @@ ui.acceso.onsubmit = event => {
     if (setup) body.code = ui.codigo.value.trim();
     await api(setup ? 'auth/setup' : 'auth/login', body);
     ui.acceso.reset();
+    // La sesión ya está abierta: un fallo a partir de aquí es de lectura.
+    ui.acceso.hidden = true;
+    ui.titulo.textContent = 'Conectando…';
+    ui.detalle.textContent = '';
+    task.kind = 'leer';
     await refresh();
-  });
+  }, 'entrar');
 };
 ui.salir.onclick = () => run(async () => {
   await api('auth/logout', {});
   showForm(false);
-});
-ui.actualizar.onclick = () => run(ui.estado.hidden ? start : refresh);
+}, 'salir');
+ui.actualizar.onclick = () => run(ui.estado.hidden ? start : refresh, 'leer');
 ui.tema.onclick = () => {
   const light = document.documentElement.dataset.theme !== 'light';
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
   ui.tema.textContent = light ? 'Tema oscuro' : 'Tema claro';
 };
-run(start);
+run(start, 'auto');
