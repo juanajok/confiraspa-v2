@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 
 from .jobs import Failure, Operation
-from .mounts import ROLES, parse_roles, prepare, read, render
+from .mounts import BINDS, ROLES, SHARED, is_bind, parse_roles, prepare, read, render, stray, volume_of
 from .storage import inventory
 
 STEPS = ("check", "save", "unmount", "protect", "write", "mount", "verify", "restore")
@@ -34,16 +34,16 @@ def command(*args, timeout=120):
 
 
 def mounted():
-    """Opciones de cada ruta montada según el núcleo."""
+    """Carpeta de origen dentro del volumen y opciones de cada ruta montada, según el núcleo."""
     found = {}
     for line in Path("/proc/self/mountinfo").read_text().splitlines():
         fields = line.split()
-        found[fields[4]] = set(fields[5].split(","))
+        found[fields[4]] = fields[3], set(fields[5].split(","))
     return found
 
 
 def unit(path):
-    # Las rutas de ROLES solo tienen letras. No hace falta systemd-escape.
+    # Las rutas de ROLES y SHARED solo tienen letras. No hace falta systemd-escape.
     return path[1:].replace("/", "-") + ".mount"
 
 
@@ -92,13 +92,23 @@ class Storage:
             raise Failure("plan_changed")
         new = render(text, list(after.values()))
         active = self.mounted()
+
+        def changed(path):
+            # Un bind sigue al volumen compartido aunque su línea sea la misma.
+            return before.get(path) != after.get(path) or (
+                is_bind(before[path]) and before[SHARED] != after[SHARED])
+
+        # El volumen compartido va delante de sus bind al montar y detrás al desmontar.
+        first = sorted(before, key=lambda p: p != SHARED)
         journal = {
             "original": digest(text), "new": digest(new),
-            "stop": [p for p in before if before[p] != after.get(p) and p in active],
-            "start": [p for p in after if before.get(p) != after[p] or p not in active],
+            "stop": [p for p in reversed(first) if changed(p) and p in active],
+            "start": [p for p in after if changed(p) or p not in active],
+            "binds": [p for p in after if is_bind(after[p])],
+            "convert": volume_of(before, SHARED) != volume_of(after, SHARED),
             "expected": {m["path"]: m["uuid"] for m in preview["mounts"]}}
         if new == text and not journal["start"]:
-            return self._verify(journal["expected"])
+            return self._verify(journal)
         step("save")
         try:
             self._save(job, text, journal)
@@ -127,8 +137,8 @@ class Storage:
                 for path in journal["start"]:
                     if path not in self.mounted():
                         self._protect(path)
-                self._mount(journal["start"])
-                self._verify(journal["expected"])
+                self._mount(journal["start"], journal)
+                self._verify(journal)
                 return "succeeded", None, "not_needed"
             except (Failure, OSError):
                 pass  # Se deshace a continuación y el trabajo queda como interrumpido.
@@ -166,9 +176,9 @@ class Storage:
             step("write")
             self._write(new, journal["original"])
         step("mount")
-        self._mount(journal["start"])
+        self._mount(journal["start"], journal)
         step("verify")
-        self._verify(journal["expected"])
+        self._verify(journal)
 
     def _stop(self, path):
         return self.command("/usr/bin/systemctl", "stop", unit(path))
@@ -179,9 +189,11 @@ class Storage:
         try:
             if folder.is_symlink():
                 raise Failure("folder_not_empty")
-            if not folder.exists():
-                folder.mkdir()
-                folder.chmod(0o755)
+            # /srv/confitura no existe hasta que se comparte el primer volumen.
+            for missing in (folder.parent, folder):
+                if not missing.exists():
+                    missing.mkdir()
+                    missing.chmod(0o755)
             with os.scandir(folder) as content:
                 if next(content, None):
                     raise Failure("folder_not_empty")
@@ -216,18 +228,45 @@ class Storage:
             if temporary:
                 os.unlink(temporary)
 
-    def _mount(self, paths):
+    def _mount(self, paths, journal=None):
+        """Con journal prepara además las carpetas del volumen compartido."""
+        # .get: el trabajo interrumpido puede ser de una versión sin volumen compartido.
+        binds = journal.get("binds", []) if journal else []
         if not self.command("/usr/bin/systemctl", "daemon-reload"):
             raise Failure("mount_failed")
         for path in paths:
+            if path in binds:
+                self._folder(path)
             if not self.command("/usr/bin/systemctl", "start", unit(path), timeout=MOUNT_TIMEOUT):
                 raise Failure("mount_failed")
+            if path == SHARED and journal and journal.get("convert"):
+                try:
+                    if stray(self.base / SHARED[1:]):
+                        raise Failure("volume_has_files")
+                except OSError:
+                    raise Failure("volume_folder_failed")
 
-    def _verify(self, expected):
+    def _folder(self, path):
+        """Crea en el volumen compartido la carpeta que se verá en path."""
+        folder = self.base / BINDS[path][1:]
+        try:
+            if not os.path.lexists(folder):
+                folder.mkdir()
+                folder.chmod(0o755)
+                _sync(folder.parent)
+            # SECURITY: un enlace guardado en el disco expondría en /media otra carpeta del equipo.
+            if folder.is_symlink() or not folder.is_dir():
+                raise Failure("volume_folder_failed")
+        except OSError:
+            raise Failure("volume_folder_failed")
+
+    def _verify(self, journal):
         volumes = {v["uuid"]: v["mounts"] for d in self.inventory() or [] for v in d["volumes"]}
         active = self.mounted()
-        for path, uuid in expected.items():
-            if path not in volumes.get(uuid, []) or not {"nosuid", "nodev"} <= active.get(path, set()):
+        for path, uuid in journal["expected"].items():
+            source, options = active.get(path, (None, set()))
+            folder = "/" + Path(path).name if path in journal.get("binds", []) else "/"
+            if path not in volumes.get(uuid, []) or source != folder or not {"nosuid", "nodev"} <= options:
                 raise Failure("verify_failed")
 
     def _clean(self):
@@ -240,14 +279,14 @@ class Storage:
             current = digest(read(self.fstab))
             if current not in (journal["original"], journal["new"]):
                 return "manual"  # Alguien lo ha editado. No se sobrescribe.
-            for path in journal["start"]:
+            for path in reversed(journal["start"]):
                 self._stop(path)  # También cancela un montaje que siga en espera.
             if current != journal["original"]:
                 original = read(self.state / (job + ".fstab"))
                 if digest(original) != journal["original"]:
                     return "manual"
                 self._write(original, current)
-            self._mount(journal["stop"])
+            self._mount(list(reversed(journal["stop"])))
             active = self.mounted()
             left = set(journal["start"]) - set(journal["stop"])
             restored = all(p in active for p in journal["stop"]) and not left & set(active)
@@ -268,6 +307,8 @@ ERRORS = {
     "fstab_changed": "Otro programa ha modificado /etc/fstab durante el cambio.",
     "fstab_failed": "No se ha podido escribir /etc/fstab.",
     "mount_failed": "systemd no ha podido montar el disco.",
+    "volume_has_files": "El disco tiene archivos fuera de las carpetas Biblioteca y Descargas. Muévelos antes de compartirlo.",
+    "volume_folder_failed": "No se han podido preparar las carpetas Biblioteca y Descargas dentro del disco.",
     "verify_failed": "El disco montado no es el esperado.",
     "interrupted": "El trabajo se interrumpió, por ejemplo por un corte de luz.",
     "internal": "Error interno. Revisa el diario de confitura-executor.service.",

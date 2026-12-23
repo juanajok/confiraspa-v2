@@ -8,7 +8,7 @@ import uuid
 
 from .apply import ERRORS, RECOVERY
 from .client import call
-from .mounts import NAMES, ROLES, annotate, assigned, plan
+from .mounts import NAMES, ROLES, SHARED, annotate, assigned, plan
 from .storage import inventory
 from .system import snapshot
 
@@ -38,6 +38,8 @@ def show_mounts(disks, current):
         choice = current.get(role)
         state = "sin asignar" if not choice else choice["uuid"] + ("" if choice["disk"] else " (no conectado)")
         print(f"{name}: {state}")
+    if current.get("library") and current["library"] == current.get("downloads"):
+        print(f"Biblioteca y Descargas comparten el disco, montado en {SHARED}")
     print("Volúmenes que se pueden asignar:")
     volumes = [(d, v) for d in annotate(disks) for v in d["volumes"] if not v["unavailable"]]
     for disk, volume in volumes:

@@ -228,6 +228,8 @@ const failures = {
   fstab_changed: 'Otro programa ha modificado /etc/fstab durante el cambio.',
   fstab_failed: 'No se ha podido escribir /etc/fstab.',
   mount_failed: 'No se ha podido montar el disco.',
+  volume_has_files: 'El disco tiene archivos fuera de las carpetas Biblioteca y Descargas. Muévelos antes de compartirlo.',
+  volume_folder_failed: 'No se han podido preparar las carpetas Biblioteca y Descargas dentro del disco.',
   verify_failed: 'El disco montado no es el esperado.',
   interrupted: 'El cambio se interrumpió, por ejemplo por un corte de luz.'};
 const recoveries = {not_needed: 'No se ha cambiado nada.', restored: 'Se ha recuperado el estado anterior.',
@@ -321,7 +323,9 @@ async function previewMounts() {
     return;
   }
   const folders = mounts.filter(m => m.create).map(m => m.path);
+  const shared = mounts.find(m => m.role === 'shared');
   ui.resumenPlan.textContent = 'Vista previa de /etc/fstab. Todavía no se ha aplicado nada.' +
+    (shared ? '\nDisco compartido en ' + shared.path + ', con una carpeta para cada función.' : '') +
     (folders.length ? '\nCarpetas que se crearán: ' + folders.join(', ') : '');
   ui.cambios.textContent = changes.join('\n');
   ui.cambios.hidden = false;

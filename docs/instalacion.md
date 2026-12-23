@@ -45,6 +45,18 @@ sudo confitura montajes --biblioteca UUID
 sudo confitura montajes --quitar biblioteca
 ```
 
+Biblioteca y Descargas pueden usar el mismo volumen. Se monta en `/srv/confitura/datos`, con una carpeta para cada función, y las rutas de `/media` siguen funcionando. Sonarr, Radarr y Transmission deben usar las de `/srv/confitura/datos` para no duplicar los archivos. Copias necesita otro disco físico.
+
+Si ese disco ya servía para Biblioteca, mueve antes sus archivos a una carpeta nueva dentro de él. Hazlo sin aplicaciones que lo estén usando
+
+```bash
+sudo mkdir /media/Biblioteca/Biblioteca
+cd /media/Biblioteca && sudo find . -mindepth 1 -maxdepth 1 ! -name Biblioteca ! -name lost+found -exec mv -t Biblioteca {} +
+cd && sudo confitura montajes --biblioteca UUID --descargas UUID
+```
+
+Si desconectas un disco y lo vuelves a conectar, reinicia el equipo o pulsa «Ver cambios» y «Aplicar cambios» para montarlo de nuevo.
+
 Retirar una función desmonta el disco sin borrar nada. Su carpeta en `/media` queda vacía y bloqueada para que ningún programa llene la SD. Para borrarla, ejecuta antes `sudo chattr -i` sobre ella.
 
 Si un trabajo pide revisión manual, la copia de `fstab` está en `/var/lib/confitura-executor/storage`, con el identificador que muestra `sudo confitura trabajos`.

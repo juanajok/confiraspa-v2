@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from confitura.mounts import BEGIN, END, ROLES, annotate, assigned, parse_roles, plan
+from confitura.mounts import BEGIN, END, ROLES, SHARED, annotate, assigned, parse_roles, plan
 
 ONE = "11111111-1111-4111-8111-111111111111"
 TWO = "22222222-2222-4222-8222-222222222222"
@@ -74,6 +74,48 @@ class MountTests(unittest.TestCase):
         self.assertProblem("protegido", library=choose(ONE, "sda"))
         clones = annotate([disk("sda", ONE), disk("sdb", ONE)])
         self.assertTrue(all("repetido" in d["volumes"][0]["unavailable"] for d in clones))
+
+    def write_block(self, changes):
+        self.fstab.write_text("\n".join([BEGIN, *(c[2:] for c in changes if c[0] == "+"), END, ""]))
+
+    def test_shared_volume(self):
+        both = {"library": choose(ONE, "sda"), "downloads": choose(ONE, "sda")}
+        result = self.plan(**both)
+        self.assertEqual(result["errors"], [])
+        self.assertEqual([m["path"] for m in result["mounts"]], [SHARED, ROLES["library"], ROLES["downloads"]])
+        self.assertTrue(result["changes"][0].startswith(f"+ UUID={ONE} {SHARED} ext4 "))
+        self.assertTrue(result["changes"][1].startswith(f"+ {SHARED}/Biblioteca /media/Biblioteca none bind,"))
+        self.write_block(result["changes"])
+        self.assertEqual(self.plan(**both)["changes"], [])
+        self.assertEqual(assigned(self.disks, self.fstab), both)
+        self.assertEqual(self.plan(library=both["library"])["changes"], ["- " + result["changes"][2][2:]])
+        # Los tres montajes de Confitura no cuentan como uso ajeno.
+        self.disks[0]["volumes"][0]["mounts"] = [SHARED, *list(ROLES.values())[:2]]
+        self.assertTrue(all(m["mounted"] for m in self.plan(**both)["mounts"]))
+        self.write_block(result["changes"][1:])
+        self.assertProblem("ajenas", **both)
+        self.fstab.write_text(f"{BEGIN}\nUUID={ONE} {SHARED} ext4 x 0 2\n/etc /media/Biblioteca none bind 0 0\n{END}\n")
+        self.assertProblem("ajenas", **both)
+        self.fstab.write_text(f"/dev/x {SHARED} ext4 defaults 0 2\n")
+        self.disks[0]["volumes"][0]["mounts"] = []
+        self.assertEqual(len(self.plan(**both)["errors"]), 1)
+        self.assertProblem("ya usa", **both)
+
+    def test_shared_volume_with_files(self):
+        self.write_block(self.plan(library=choose(ONE, "sda"))["changes"])
+        self.disks[0]["volumes"][0]["mounts"] = [ROLES["library"]]
+        library = self.base / "media/Biblioteca"
+        (library / "Peliculas").mkdir(parents=True)
+        both = {"library": choose(ONE, "sda"), "downloads": choose(ONE, "sda")}
+        self.assertProblem("Muévelos", **both)
+        (library / "Peliculas").rename(library / "Biblioteca")
+        self.assertEqual(self.plan(**both)["errors"], [])
+
+    def test_backup_needs_another_disk(self):
+        self.disks[0]["volumes"] += disk("sda-otra", TWO)["volumes"]
+        del self.disks[1]
+        self.assertProblem("distinto", library=choose(ONE, "sda"), backup=choose(TWO, "sda"))
+        self.assertEqual(self.plan(library=choose(ONE, "sda"), downloads=choose(TWO, "sda"))["errors"], [])
 
     def test_one_volume_per_role(self):
         self.assertProblem("distinto", library=choose(ONE, "sda"), backup=choose(ONE, "sda"))

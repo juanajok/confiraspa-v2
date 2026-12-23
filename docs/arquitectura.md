@@ -79,7 +79,7 @@ El [panel de lectura](instalacion.md) implementa los tres primeros pasos. La API
 «Ver cambios» envía la selección a `POST /api/v1/storage/plan`, con sesión y las mismas protecciones que los demás POST. El cuerpo es `{"roles": {"library": {"uuid": "…", "disk": "…"}}}`. Las funciones son `library`, `downloads` y `backup`, con las rutas del [catálogo de Forge](../forge/catalog.json). La respuesta contiene `errors`, `mounts`, `changes` y `plan_id`. **No escribe, monta ni formatea.**
 
 - La API vuelve a consultar los discos y exige que el UUID siga en el disco que se mostró al elegirlo.
-- Solo se asignan volúmenes ext4 con UUID único, fuera de discos protegidos y sin montar fuera de Confitura. El campo `unavailable` del inventario indica el motivo del rechazo. Cada función necesita su propio volumen.
+- Solo se asignan volúmenes ext4 con UUID único, fuera de discos protegidos y sin montar fuera de Confitura. El campo `unavailable` del inventario indica el motivo del rechazo. Biblioteca y Descargas pueden [compartir volumen](ejecutor.md#un-disco-para-biblioteca-y-descargas). Copias necesita otro disco físico.
 - Se rechazan los conflictos con líneas de `/etc/fstab` ajenas a Confitura y las rutas de destino que sean enlaces, tengan otro volumen montado o contengan archivos que quedarían ocultos.
 - La selección representa el estado completo de un bloque propio delimitado por `# BEGIN CONFITURA MOUNTS` y `# END CONFITURA MOUNTS`. Una función sin asignar retira su línea. El bloque de Confiraspa se trata como ajeno.
 - La respuesta solo incluye líneas de ese bloque, ya que el resto de `fstab` puede contener credenciales.

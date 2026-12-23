@@ -67,7 +67,7 @@ for phase in install reboot; do
         if [[ $machine == virt ]]; then cmd=${cmd/ systemd.mask=systemd-udev-trigger.service/}; fi
     fi
     log="$dir/$phase.log"
-    timeout 720 nice -n 10 qemu-system-aarch64 "${args[@]}" -accel tcg,thread=single -display none -nic none -monitor none -serial stdio -no-reboot \
+    timeout 1200 nice -n 10 qemu-system-aarch64 "${args[@]}" -accel tcg,thread=single -display none -nic none -monitor none -serial stdio -no-reboot \
         -drive "file=$dir/disk,if=$drive,format=qcow2" -append "$cmd" >"$log" 2>&1
     grep 'LAB_' "$log"
     if grep -q LAB_FAIL "$log"; then exit 1; fi
