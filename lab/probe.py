@@ -1,7 +1,7 @@
 """Operaciones de prueba del ejecutor. Solo existen dentro de la imagen de ensayo.
 
 Comprueban que root sin CAP_SYS_ADMIN puede proteger una carpeta, escribir en /etc
-y pedir a systemd que monte, con el aislamiento previsto en docs/ejecutor.md.
+y pedir a systemd que monte, con el aislamiento de confitura-executor.service.
 """
 import os
 import subprocess
@@ -10,7 +10,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, "/opt/confitura")
-from confitura.executor import Failure, Operation, main  # noqa: E402
+from confitura.executor import main  # noqa: E402
+from confitura.jobs import Failure, Operation  # noqa: E402
 
 FOLDER = Path("/media/Prueba")
 UNIT = "media-Prueba.mount"
@@ -22,7 +23,7 @@ def parse(args):
     return args, args
 
 
-def run(params, step):
+def run(params, step, job):
     if params["mode"] == "hang":
         step("esperar")
         time.sleep(600)

@@ -38,6 +38,9 @@ function showForm(first) {
   ui.lecturaDiscos.textContent = '';
   ui.funciones.hidden = true;
   clearPlan();
+  edited.clear();
+  jobId = null;
+  ui.trabajo.textContent = '';
   for (const role of roles) {
     ui[role].replaceChildren();
     ui[role].value = '';
@@ -196,6 +199,7 @@ async function refresh() {
   metric('ram', data.memory?.total_bytes - data.memory?.available_bytes, data.memory?.total_bytes);
   metric('disco', data.root_disk?.used_bytes, data.root_disk?.total_bytes);
   diagnose(data);
+  if (jobId) await followJob();
 }
 
 const knownDisks = new Map();
@@ -205,13 +209,67 @@ const smartLabels = {unknown: 'Sin datos', unsupported: 'No compatible',
 
 const roles = ['library', 'downloads', 'backup'];
 let choices = new Map();
+let absent = {};
+let pending = null;
+let jobId = null;
+const edited = new Set();
+const steps = {check: 'Revisando los discos', save: 'Guardando una copia de /etc/fstab',
+  unmount: 'Desmontando', protect: 'Preparando las carpetas', write: 'Escribiendo /etc/fstab',
+  mount: 'Comprobando y montando los discos. Con discos grandes puede tardar varios minutos',
+  verify: 'Verificando', restore: 'Recuperando el estado anterior'};
+const failures = {
+  plan_changed: 'Los discos o /etc/fstab han cambiado desde la vista previa. Vuelve a consultarlos.',
+  fstab_unreadable: 'No se puede leer /etc/fstab.',
+  save_failed: 'No se ha podido guardar la copia de /etc/fstab.',
+  disk_busy: 'El disco está en uso. Cierra lo que lo use y repite el cambio.',
+  folder_not_empty: 'La carpeta de destino contiene archivos o es un enlace.',
+  folder_failed: 'No se ha podido preparar la carpeta de destino.',
+  fstab_unusual: '/etc/fstab es un enlace o no pertenece a root.',
+  fstab_changed: 'Otro programa ha modificado /etc/fstab durante el cambio.',
+  fstab_failed: 'No se ha podido escribir /etc/fstab.',
+  mount_failed: 'No se ha podido montar el disco.',
+  verify_failed: 'El disco montado no es el esperado.',
+  interrupted: 'El cambio se interrumpió, por ejemplo por un corte de luz.'};
+const recoveries = {not_needed: 'No se ha cambiado nada.', restored: 'Se ha recuperado el estado anterior.',
+  manual: 'Hay que revisarlo por SSH. La copia de /etc/fstab está en /var/lib/confitura-executor/storage.'};
 
 function clearPlan() {
+  pending = null;
   ui.resumenPlan.textContent = ui.cambios.textContent = '';
-  ui.cambios.hidden = true;
+  ui.cambios.hidden = ui.aplicar.hidden = true;
 }
 
-function offerVolumes(disks) {
+function showJob(job) {
+  jobId = job.state === 'running' ? job.id : null;
+  if (jobId) ui.trabajo.textContent = (steps[job.step] || 'Empezando') + '…';
+  else if (job.state === 'succeeded') ui.trabajo.textContent = 'Cambios aplicados · ' +
+    new Date(job.finished_at * 1000).toLocaleString('es');
+  else ui.trabajo.textContent = 'El último cambio ha fallado · ' + new Date(job.finished_at * 1000).toLocaleString('es') +
+    '\n' + (failures[job.error] || 'Error interno.') + '\n' + recoveries[job.recovery];
+}
+
+async function followJob() {
+  const {job} = await api('jobs/' + jobId);
+  showJob(job);
+  if (jobId) return;
+  if (job.state === 'succeeded') edited.clear();
+  await readDisks();
+}
+
+async function applyMounts() {
+  if (!pending) return;
+  const {job} = await api('storage/apply', pending);
+  clearPlan();
+  showJob(job);
+  // Un montaje normal tarda segundos. Si se alarga, lo sigue la lectura periódica.
+  for (let i = 0; i < 20 && jobId; i++) {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    if (jobId) await followJob();
+  }
+  if (job.state !== 'running') await readDisks();
+}
+
+function offerVolumes(disks, assigned) {
   choices = new Map();
   for (const disk of disks) {
     for (const v of disk.volumes) {
@@ -220,15 +278,20 @@ function offerVolumes(disks) {
     }
   }
   for (const role of roles) {
-    const chosen = ui[role].value;
+    const saved = assigned[role];
+    const chosen = edited.has(role) ? ui[role].value : saved?.uuid || '';
+    // Sin esta opción, aplicar otro cambio retiraría la función de un disco desconectado.
+    absent[role] = saved && !choices.has(saved.uuid) ? saved : null;
+    const options = [['', {label: 'Sin asignar'}], ...choices];
+    if (absent[role]) options.push([saved.uuid, {label: 'No disponible · ' + saved.uuid}]);
     ui[role].replaceChildren();
-    for (const [uuid, {label}] of [['', {label: 'Sin asignar'}], ...choices]) {
+    for (const [uuid, {label}] of options) {
       const option = document.createElement('option');
       option.value = uuid;
       option.textContent = label;
       ui[role].append(option);
     }
-    ui[role].value = choices.has(chosen) ? chosen : '';
+    ui[role].value = options.some(([uuid]) => uuid === chosen) ? chosen : '';
   }
   ui.sinVolumenes.hidden = choices.size > 0;
   ui.funciones.hidden = false;
@@ -239,20 +302,27 @@ async function previewMounts() {
   const selected = {};
   for (const role of roles) {
     const uuid = ui[role].value;
-    if (uuid) selected[role] = {uuid, disk: choices.get(uuid).disk};
+    if (uuid) selected[role] = {uuid, disk: choices.get(uuid)?.disk || absent[role]?.disk || 'desconectado'};
   }
-  const {errors, mounts, changes} = await api('storage/plan', {roles: selected});
+  const {errors, mounts, changes, plan_id} = await api('storage/plan', {roles: selected});
   if (errors.length) {
     ui.resumenPlan.textContent = 'No se puede preparar el cambio.\n' + errors.join('\n');
     return;
   }
+  if (!changes.length && mounts.every(m => m.mounted)) {
+    ui.resumenPlan.textContent = 'Sin cambios. Los discos ya están montados.';
+    return;
+  }
+  // Repetir la petición tras un corte de red devuelve el mismo trabajo.
+  pending = {roles: selected, plan_id, request_id: crypto.randomUUID()};
+  ui.aplicar.hidden = false;
   if (!changes.length) {
-    ui.resumenPlan.textContent = 'Sin cambios en /etc/fstab.';
+    ui.resumenPlan.textContent = 'Sin cambios en /etc/fstab. Hay discos configurados sin montar.';
     return;
   }
   const folders = mounts.filter(m => m.create).map(m => m.path);
-  ui.resumenPlan.textContent = 'Vista previa de /etc/fstab. No se ha aplicado nada.' +
-    (folders.length ? '\nCarpetas que habría que crear: ' + folders.join(', ') : '');
+  ui.resumenPlan.textContent = 'Vista previa de /etc/fstab. Todavía no se ha aplicado nada.' +
+    (folders.length ? '\nCarpetas que se crearán: ' + folders.join(', ') : '');
   ui.cambios.textContent = changes.join('\n');
   ui.cambios.hidden = false;
 }
@@ -260,9 +330,9 @@ async function previewMounts() {
 async function readDisks() {
   ui.lecturaDiscos.textContent = 'Consultando discos…';
   clearPlan();
-  let disks;
+  let disks, assigned;
   try {
-    ({disks} = await api('storage'));
+    ({disks, assigned} = await api('storage'));
   } finally {
     if (!disks) ui.lecturaDiscos.textContent = 'Consulta fallida. Los datos anteriores pueden estar desactualizados.';
   }
@@ -303,8 +373,20 @@ async function readDisks() {
       ui.discos.append(note);
     }
   }
-  offerVolumes(disks);
+  offerVolumes(disks, assigned);
   ui.lecturaDiscos.textContent = new Date().toLocaleTimeString('es') + ' · Discos detectados · ' + disks.length;
+  if (jobId) return;
+  let jobs;
+  try {
+    ({jobs} = await api('jobs'));
+  } catch (error) {
+    if (error.message !== '503') throw error;
+    ui.trabajo.textContent = 'El ejecutor no responde. Se pueden consultar los discos, pero no aplicar cambios.';
+    return;
+  }
+  const last = jobs.find(job => job.operation === 'storage.apply');
+  if (last) showJob(last);
+  else ui.trabajo.textContent = '';
 }
 
 async function start() {
@@ -313,11 +395,15 @@ async function start() {
   else showForm(session.setup);
 }
 
+function lockButtons(value) {
+  for (const id of ['aplicar', 'previsualizar', 'consultarDiscos', 'entrar', 'actualizar', 'salir']) ui[id].disabled = value;
+}
+
 async function run(action) {
   if (busy) return;
   busy = true;
   clearTimeout(timer);
-  ui.previsualizar.disabled = ui.consultarDiscos.disabled = ui.entrar.disabled = ui.actualizar.disabled = ui.salir.disabled = true;
+  lockButtons(true);
   try {
     await action();
     ui.aviso.textContent = '';
@@ -328,11 +414,13 @@ async function run(action) {
       bands.forEach((_, i) => band(i, 'unknown', 'Sin conexión'));
       ui.alarmas.textContent = '';
     }
-    if (error.message === '401' && (action === refresh || action === readDisks || action === previewMounts)) {
+    if (error.message === '401' && [refresh, readDisks, previewMounts, applyMounts].includes(action)) {
       showForm(false);
       ui.aviso.textContent = 'Tu sesión ha caducado.';
     } else if (error.message === '401') {
       ui.aviso.textContent = setup ? 'Código incorrecto o caducado. Repite el instalador para renovarlo.' : 'Contraseña incorrecta.';
+    } else if (error.message === '409') {
+      ui.aviso.textContent = 'Hay otro cambio o una instalación en curso. No se ha aplicado nada.';
     } else if (error.message === '429') {
       ui.aviso.textContent = 'Demasiados intentos. Espera un minuto.';
     } else {
@@ -342,7 +430,7 @@ async function run(action) {
     }
   } finally {
     busy = false;
-    ui.previsualizar.disabled = ui.consultarDiscos.disabled = ui.entrar.disabled = ui.actualizar.disabled = ui.salir.disabled = false;
+    lockButtons(false);
     if (!ui.estado.hidden) timer = setTimeout(() => run(refresh), 15000);
   }
 }
@@ -362,7 +450,13 @@ ui.funciones.onsubmit = event => {
   event.preventDefault();
   return run(previewMounts);
 };
-for (const role of roles) ui[role].onchange = clearPlan;
+for (const role of roles) {
+  ui[role].onchange = () => {
+    edited.add(role);
+    clearPlan();
+  };
+}
+ui.aplicar.onclick = () => run(applyMounts);
 ui.salir.onclick = () => run(async () => {
   await api('auth/logout', {});
   showForm(false);

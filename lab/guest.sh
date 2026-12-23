@@ -23,6 +23,9 @@ if [[ ! -e /lab/installed ]]; then
     touch /lab/installed
     sync
     echo LAB_REBOOT
+    if grep -q virt /proc/device-tree/model; then
+        python3 check.py cut # Termina con un corte brusco, sin apagar.
+    fi
     systemctl --no-block reboot
 else
     systemctl is-enabled confitura.service confitura-executor.service confitura-executor.socket

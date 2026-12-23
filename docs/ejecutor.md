@@ -1,6 +1,6 @@
 # Diseño del ejecutor
 
-Diseño para [#36](https://github.com/juanajok/confiraspa-v2/issues/36) y para la segunda parte de [#34](https://github.com/juanajok/confiraspa-v2/issues/34). **La primera entrega está implementada** y no modifica el equipo. El resto está aprobado y pendiente. Amplía el paso «Aplicación» de la [arquitectura](arquitectura.md) y sustituye al [spike](../spike/README.md) como referencia.
+Diseño para [#36](https://github.com/juanajok/confiraspa-v2/issues/36) y para la segunda parte de [#34](https://github.com/juanajok/confiraspa-v2/issues/34). **Las dos primeras entregas están implementadas**: el ejecutor y la aplicación de montajes. Compartir volumen y formatear están aprobados y pendientes. Amplía el paso «Aplicación» de la [arquitectura](arquitectura.md) y sustituye al [spike](../spike/README.md) como referencia.
 
 ## Decisiones tomadas
 
@@ -36,8 +36,6 @@ sudo confitura ────> confitura-executor.service   root, sin red
 
 ### Aislamiento
 
-La primera entrega no tiene capacidades y solo escribe en `/run/lock` y en su estado. La tabla describe lo necesario para la segunda.
-
 | Ajuste | Motivo |
 | --- | --- |
 | `ProtectSystem=strict` con escritura en `/etc`, `/media`, `/run/lock` y su estado | `fstab` se sustituye con un cambio de nombre, que exige escribir en `/etc`. Los bloqueos compartidos están en `/run/lock`. |
@@ -58,11 +56,11 @@ Cada conexión lleva una petición y una respuesta, en una línea JSON de hasta 
 
 | Operación | Argumentos | Efecto |
 | --- | --- | --- |
-| `storage.apply` (entrega 2) | `roles`, `plan_id` | Crea un trabajo y devuelve su identificador |
+| `storage.apply` | `roles`, `plan_id` | Crea un trabajo y devuelve su identificador |
 | `job.get` | `id` | Estado de un trabajo |
 | `job.list` | Ninguno | Los 50 últimos |
 
-- **`plan_id`** es el SHA-256 de la selección, los montajes y las líneas que vio el propietario. El ejecutor vuelve a leer los discos y a calcular el plan con el mismo código. Si el resultado difiere, no aplica nada y pide revisarlo de nuevo.
+- **`plan_id`** es el SHA-256 de la selección, los montajes y las líneas que vio el propietario. El ejecutor vuelve a leer los discos y a calcular el plan con el mismo código. Si el resultado difiere, el trabajo termina con `plan_changed` sin aplicar nada y hay que revisarlo de nuevo.
 - **`request_id`** lo genera el navegador. Si se pierde la conexión y se repite la petición, devuelve el trabajo ya creado. El mismo identificador con otra operación u otro resumen se rechaza.
 
 ### API y terminal
@@ -70,10 +68,10 @@ Cada conexión lleva una petición y una respuesta, en una línea JSON de hasta 
 | Ruta | Respuesta |
 | --- | --- |
 | `POST /api/v1/storage/plan` | La actual, con `plan_id` |
-| `POST /api/v1/storage/apply` | 202 con el trabajo, 409 si el plan ha cambiado o hay otro en marcha, 503 si el ejecutor no responde |
+| `POST /api/v1/storage/apply` | 202 con el trabajo, 409 si hay otro en marcha, 503 si el ejecutor no responde |
 | `GET /api/v1/jobs` y `GET /api/v1/jobs/{id}` | Trabajos, con sesión |
 
-Por SSH, `sudo confitura trabajos` muestra el historial. En la entrega 2, `sudo confitura montajes` mostrará el plan, pedirá confirmación y lo enviará por el mismo socket. Ninguno de los dos escribe por su cuenta.
+Por SSH, `sudo confitura trabajos` muestra el historial. `sudo confitura montajes` muestra la asignación actual. Con `--biblioteca`, `--descargas` o `--copias` y un UUID, o con `--quitar`, muestra el plan, pide confirmación y lo envía por el mismo socket. Ninguno de los dos escribe por su cuenta.
 
 ## Trabajos
 
@@ -92,7 +90,7 @@ No existe el estado «pendiente» porque no hay cola. Se conservan los 200 últi
 
 **Secretos.** El trabajo nunca guarda la salida de los comandos ni líneas de `fstab` ajenas a Confitura. El panel traduce los códigos de error a textos propios. Las operaciones con contraseñas, como Samba en [#37](https://github.com/juanajok/confiraspa-v2/issues/37), deberán declarar qué campos son secretos y excluirlos del resumen.
 
-**Exclusión.** Cada trabajo toma también los bloqueos del instalador de Confitura y del `install.sh` de Confiraspa. Así no coinciden dos escrituras de `fstab` ni una actualización reinicia el ejecutor a medias. El del instalador pasará de `/run` a `/run/lock` para que el ejecutor pueda abrirlo. Al arrancar, la revisión de trabajos interrumpidos espera a que quede libre. Una edición manual no usa bloqueos y se detecta comparando el archivo justo antes de sustituirlo. Queda un margen mínimo entre la comparación y la sustitución.
+**Exclusión.** Cada trabajo toma también los bloqueos del instalador de Confitura y del `install.sh` de Confiraspa. Así no coinciden dos escrituras de `fstab` ni una actualización reinicia el ejecutor a medias. El del instalador está en `/run/lock` para que el ejecutor pueda abrirlo. Al arrancar, la revisión de trabajos interrumpidos espera a que quede libre. Una edición manual no usa bloqueos y se detecta comparando el archivo justo antes de sustituirlo. Queda un margen mínimo entre la comparación y la sustitución.
 
 ## Aplicar los montajes
 
@@ -101,15 +99,17 @@ No existe el estado «pendiente» porque no hay cola. Se conservan los 200 últi
 | 1. Revisar | Toma los bloqueos, lee los discos, recalcula el plan y compara `plan_id` | No hay cambios |
 | 2. Guardar | Copia `fstab` al estado del ejecutor (0600) y anota los resúmenes del original y del nuevo | No hay cambios |
 | 3. Preparar carpetas | Desmonta lo que cambia de sitio, crea las carpetas y las protege | Vuelve a montar lo anterior |
-| 4. Escribir | Crea un archivo temporal en `/etc`, comprueba sus líneas, lo sincroniza y sustituye `fstab` si nadie lo ha tocado | Vuelve a montar lo anterior |
+| 4. Escribir | Crea un archivo temporal en `/etc` con los mismos permisos, lo sincroniza y sustituye `fstab` si nadie lo ha tocado | Vuelve a montar lo anterior |
 | 5. Montar | `systemctl daemon-reload` e inicio de cada unidad `.mount` | Recupera |
 | 6. Verificar | Comprueba que cada ruta tiene montado el UUID esperado con `nosuid,nodev` | Recupera |
 
 - **Recuperar** significa desmontar lo nuevo, restaurar `fstab`, recargar systemd y volver a montar lo anterior. Si `fstab` ya no coincide con el que escribió el ejecutor, no lo sobrescribe: marca `manual` e indica dónde está la copia.
 - **Disco ocupado.** Si un volumen no se puede desmontar, el trabajo falla. No se fuerza el desmontaje ni se cierran procesos.
 - **Discos grandes.** systemd puede revisar el sistema de archivos antes de montar y tardar varios minutos. El trabajo muestra «Comprobando el disco» y espera hasta 30 minutos, sin bloquear la consulta de su estado.
-- **Validación de `fstab`.** `findmnt --verify` solo recibe las líneas de Confitura. Con el archivo completo falla si falta cualquier disco ajeno, incluso con `nofail`. Tampoco detecta campos sobrantes, así que el formato lo garantiza el código que genera las líneas.
-- **Repetición.** Si no hay cambios y todo está montado, el trabajo termina bien sin escribir.
+- **Validación de `fstab`.** El código que genera las líneas garantiza su formato y el paso 6 comprueba el resultado. No se usa `findmnt --verify`: falla si falta cualquier disco ajeno, incluso con `nofail`, y no detecta campos sobrantes.
+- **Montajes manuales.** Un volumen montado sin Confitura se rechaza en la vista previa, porque al recuperar no se podría volver a montar igual. Hay que desmontarlo antes de asignarlo.
+- **Copias.** Se conservan las de los 10 últimos cambios en `/var/lib/confitura-executor/storage`, legibles solo por root.
+- **Repetición.** Si no hay cambios y todo está montado, el trabajo solo verifica. Si un disco configurado no está montado, lo monta sin tocar `fstab`.
 
 ### Interrupciones
 
@@ -167,7 +167,7 @@ Irá en una operación `storage.format` y en una unidad propia. **No tiene vuelt
 | QEMU, con systemd | Panel aceptado y `nobody` rechazado, montaje visible en todo el equipo, reinicio, disco ausente sin escrituras en la SD, disco ocupado, línea que no monta y apagado brusco entre los pasos 4 y 5 |
 | Placa física | Disco USB y NVMe, desconexión en caliente y corte de alimentación |
 
-El [laboratorio](../lab/README.md) ya ha confirmado con el aislamiento previsto que systemd monta a petición de un proceso root sin `CAP_SYS_ADMIN`, que el montaje se ve en todo el equipo y que la carpeta protegida rechaza archivos cuando falta el disco. La lectura de discos con `PrivateDevices` ya funciona así en el panel.
+El [laboratorio](../lab/README.md) cubre todos los casos de QEMU de la tabla con un disco desechable. Las pruebas en placa física están pendientes.
 
 ## Riesgos
 

@@ -7,7 +7,7 @@ dest=/opt/confitura
 config=/etc/confitura
 units=/etc/systemd/system
 command=/usr/local/bin/confitura
-modules=(src/confitura/{__init__,__main__,client,executor,jobs,mounts,server,storage,system}.py)
+modules=(src/confitura/{__init__,__main__,apply,client,executor,jobs,mounts,server,storage,system}.py)
 services=(deploy/confitura.service deploy/confitura-executor.{service,socket})
 files=("${modules[@]}" web/{panel.html,horizonte.css,panel.css,panel.js} "${services[@]}" deploy/confitura)
 for file in "${files[@]}"; do
@@ -16,7 +16,7 @@ done
 if [[ ${1:-} == --dry-run ]]; then
     printf 'Simulación sin cambios. Se instalarían python3-aiohttp, openssl, iproute2 y curl si faltan.\n'
     printf 'Cuenta de sistema confitura-panel. Panel en %s, certificado en %s y unidades confitura y confitura-executor en %s. HTTPS IPv4 en 8443.\n' "$dest" "$config" "$units"
-    printf 'Ejecutor root sin operaciones que modifiquen el equipo. Orden de terminal en %s.\n' "$command"
+    printf 'Ejecutor root que solo aplica los montajes autorizados. Orden de terminal en %s.\n' "$command"
     exit 0
 fi
 [[ $# == 0 && $EUID == 0 ]] || { printf 'Uso: sudo bash deploy/install.sh\n' >&2; exit 1; }

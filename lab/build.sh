@@ -13,7 +13,7 @@ export LD_LIBRARY_PATH="$PWD/tools/usr/lib/x86_64-linux-gnu"
 export PATH="$PWD/tools/usr/bin:$PATH"
 mkdir -p payload/{web,src/confitura,deploy,debs}
 cp "$repo"/web/{panel.html,panel.js,panel.css,horizonte.css} payload/web/
-cp "$repo"/src/confitura/{__init__,__main__,client,executor,jobs,mounts,server,storage,system}.py payload/src/confitura/
+cp "$repo"/src/confitura/{__init__,__main__,client,executor,jobs,mounts,server,storage,system,apply}.py payload/src/confitura/
 cp "$repo"/deploy/{install.sh,confitura,confitura.service,confitura-executor.service,confitura-executor.socket} payload/deploy/
 cp "$repo"/lab/{check.py,guest.sh,probe.py} payload/
 cp debs/python3*.deb payload/debs/

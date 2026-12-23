@@ -10,11 +10,13 @@ import tempfile
 import threading
 import time
 import unittest
+import uuid
 from pathlib import Path
 
 from aiohttp import ClientSession, CookieJar, web
 
 from confitura.executor import Executor
+from confitura.jobs import Operation
 from confitura.server import COOKIE, create_app, local_peer
 
 
@@ -65,6 +67,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.get("/api/v1/system")).status, 401)
         self.assertEqual((await self.get("/api/v1/storage")).status, 401)
         self.assertEqual((await self.post("../storage/plan", roles={})).status, 401)
+        self.assertEqual((await self.post("../storage/apply", roles={})).status, 401)
         self.assertEqual((await self.get("/api/v1/jobs")).status, 401)
         self.assertEqual((await self.get("/api/v1/jobs/" + "0" * 16)).status, 401)
         args = dict(code=self.code, password=self.password)
@@ -81,7 +84,18 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         # Sin ejecutor, el resto del panel sigue disponible.
         self.assertEqual((await self.get("/api/v1/jobs")).status, 503)
         self.assertEqual((await self.get("/api/v1/system")).status, 200)
-        executor = Executor(self.state, {os.getuid(): "panel"}, {}, ())
+        body = {"roles": {}, "plan_id": "a" * 64, "request_id": str(uuid.uuid4())}
+        self.assertEqual((await self.post("../storage/apply", **body)).status, 503)
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+
+        def parse(args):
+            if set(args) != {"roles", "plan_id"} or args["roles"]:
+                raise ValueError
+            return args, {}
+
+        operation = Operation((), parse, lambda params, step, job: gate.wait(10), None)
+        executor = Executor(self.state, {os.getuid(): "panel"}, {"storage.apply": operation}, ())
         with socket.socket(socket.AF_UNIX) as listener:
             listener.bind(str(self.state / "executor.sock"))
             listener.listen()
@@ -91,6 +105,19 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await (await self.get("/api/v1/jobs/" + job["id"])).json(), {"job": job})
             self.assertEqual((await self.get("/api/v1/jobs/" + "0" * 16)).status, 404)
             self.assertEqual((await self.get("/api/v1/jobs/otro")).status, 404)
+            executor.jobs.finish(job["id"], "succeeded", None, "not_needed")
+            for bad in ({"roles": {}}, {**body, "op": "job.list"}, {**body, "request_id": "x"}, {**body, "roles": 1}):
+                self.assertEqual((await self.post("../storage/apply", **bad)).status, 400)
+            self.assertEqual((await self.post("../storage/apply", origin="https://otro.local", **body)).status, 403)
+            first = await self.post("../storage/apply", **body)
+            self.assertEqual(first.status, 202)
+            again = await self.post("../storage/apply", **body)
+            self.assertEqual((await first.json())["job"]["id"], (await again.json())["job"]["id"])
+            other = {**body, "request_id": str(uuid.uuid4())}
+            self.assertEqual((await self.post("../storage/apply", **other)).status, 409)
+            gate.set()
+            with executor.busy:
+                pass
             executor.peers = {}
             self.assertEqual((await self.get("/api/v1/jobs")).status, 503)
 

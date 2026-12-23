@@ -14,10 +14,9 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from confitura import __main__ as terminal
-from confitura import executor as module
 from confitura.client import call
-from confitura.executor import Executor, Failure, Operation
-from confitura.jobs import KEEP, Jobs
+from confitura.executor import Executor
+from confitura.jobs import KEEP, Failure, Jobs, Operation
 
 SECRET = "contraseña-de-prueba"
 
@@ -46,7 +45,7 @@ class ExecutorTests(unittest.TestCase):
             raise ValueError
         return args, {"mode": args["mode"]}
 
-    def run_test(self, params, step):
+    def run_test(self, params, step, job):
         self.runs.append(params["mode"])
         step("primero")
         if params["mode"] == "wait":
@@ -128,9 +127,6 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual(self.raw(b'{"op": "sh", "args": {}}\n'), {"error": "unknown_operation"})
         self.assertEqual(call("job.get", {"id": "0" * 16}, path=self.path), {"error": "not_found"})
         self.assertEqual(self.runs, [])
-
-    def test_no_operations_in_production(self):
-        self.assertEqual(module.OPERATIONS, {})
 
     def test_other_identity(self):
         self.path = self.start(peers={os.getuid() + 1: "panel"})

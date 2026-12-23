@@ -11,7 +11,7 @@ profile=${1:-pi3-1}
 umask 077
 exec 8>base.lock
 flock -n -s 8 || { echo 'Se está preparando la imagen.' >&2; exit 1; }
-for file in deploy/{install.sh,confitura,confitura.service,confitura-executor.service,confitura-executor.socket} src/confitura/{__init__,__main__,client,executor,jobs,mounts,server,storage,system}.py web/{panel.html,panel.css,panel.js,horizonte.css}; do
+for file in deploy/{install.sh,confitura,confitura.service,confitura-executor.service,confitura-executor.socket} src/confitura/{__init__,__main__,client,executor,jobs,mounts,server,storage,system,apply}.py web/{panel.html,panel.css,panel.js,horizonte.css}; do
     if ! cmp -s "$repo/$file" "payload/$file"; then
         echo "La imagen no contiene la versión actual de $file. Ejecuta bash lab/build.sh." >&2
         exit 1
@@ -61,7 +61,11 @@ done
 cmd+=" cloud-init=disabled fsck.mode=skip panic=5"
 qemu-img create -q -f qcow2 -F raw -b "$PWD/base.img" "$dir/disk"
 for phase in install reboot; do
-    if [[ $phase == reboot ]]; then cmd+=" systemd.wants=confitura.service systemd.wants=confitura-executor.service"; fi
+    if [[ $phase == reboot ]]; then
+        cmd+=" systemd.wants=confitura.service systemd.wants=confitura-executor.service"
+        # systemd necesita los UUID al arrancar para montar el disco de datos.
+        if [[ $machine == virt ]]; then cmd=${cmd/ systemd.mask=systemd-udev-trigger.service/}; fi
+    fi
     log="$dir/$phase.log"
     timeout 720 nice -n 10 qemu-system-aarch64 "${args[@]}" -accel tcg,thread=single -display none -nic none -monitor none -serial stdio -no-reboot \
         -drive "file=$dir/disk,if=$drive,format=qcow2" -append "$cmd" >"$log" 2>&1

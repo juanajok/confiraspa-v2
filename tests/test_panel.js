@@ -19,15 +19,17 @@ const ui = Object.fromEntries(elements.map(el => [el.id, el]));
 const calls = [];
 const replies = [];
 let poll;
+let requests = 0;
 const browser = {
   document: {createElement: element, querySelectorAll: () => elements},
   AbortSignal,
+  crypto: {randomUUID: () => 'peticion-' + ++requests},
   setTimeout(callback) { poll = callback; },
   clearTimeout() { poll = undefined; },
   async fetch(url, options) {
     calls.push({url, options});
     const [status, data] = replies.shift();
-    return {ok: status === 200, status, json: async () => data};
+    return {ok: status < 300, status, json: async () => data};
   }
 };
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -101,10 +103,11 @@ async function test() {
   assert.equal(ui.historial.childElementCount, 60);
   const drive = {id: 'serial:123', name: 'sda', transport: 'usb', size_bytes: 2**30,
     smart: 'unknown', volumes: []};
-  async function scan(disks) {
-    replies.push([200, {disks}]);
+  async function scan(disks, assigned = {}, jobs = []) {
+    replies.push([200, {disks, assigned}]);
+    if (disks) replies.push(Array.isArray(jobs) ? [200, {jobs}] : [jobs]);
     await ui.consultarDiscos.onclick();
-    assert.equal(calls.at(-1).url, '/api/v1/storage');
+    assert.equal(replies.length, 0);
   }
   await scan([drive]);
   assert.equal(ui.discos.childElementCount, 1);
@@ -132,9 +135,11 @@ async function test() {
   assert.deepEqual(JSON.parse(calls.at(-1).options.body), {roles: {library: {uuid, disk: 'serial:123'}}});
   assert.equal(ui.cambios.hidden, false);
   assert.equal(ui.cambios.textContent, '+ UUID=x');
-  assert.match(ui.resumenPlan.textContent, /No se ha aplicado[^]*Biblioteca/);
+  assert.match(ui.resumenPlan.textContent, /no se ha aplicado[^]*Biblioteca/);
+  assert.equal(ui.aplicar.hidden, false);
   ui.library.onchange();
   assert.equal(ui.cambios.hidden, true);
+  assert.equal(ui.aplicar.hidden, true);
   await preview({errors: ['Biblioteca: Disco protegido.']});
   assert.match(ui.resumenPlan.textContent, /No se puede[^]*protegido/);
   assert.equal(ui.cambios.hidden, true);
@@ -145,6 +150,59 @@ async function test() {
   assert.equal(ui.library.value, '');
   assert.equal(ui.sinVolumenes.hidden, false);
   await scan([{...drive, volumes: [volume]}]);
+  // Una función ya guardada aparece elegida, también si falta su disco.
+  ui.library.value = uuid;
+  ui.library.onchange();
+  const lost = '22222222-2222-4222-8222-222222222222';
+  await scan([{...drive, volumes: [volume]}], {backup: {uuid: lost, disk: null}}, 503);
+  assert.equal(ui.backup.value, lost);
+  assert.match(ui.backup.children.at(-1).textContent, /No disponible/);
+  assert.equal(ui.library.childElementCount, 2);
+  assert.match(ui.trabajo.textContent, /no responde/);
+  await preview({errors: ['Copias: el disco elegido ya no está.']});
+  assert.deepEqual(JSON.parse(calls.at(-1).options.body).roles.backup, {uuid: lost, disk: 'desconectado'});
+  assert.equal(ui.aplicar.hidden, true);
+  await scan([{...drive, volumes: [volume]}]);
+  await preview({mounts: [{path: '/media/Biblioteca', mounted: true}]});
+  assert.equal(ui.aplicar.hidden, true);
+  await preview({mounts: [{path: '/media/Biblioteca', mounted: false}], plan_id: 'p0'});
+  assert.equal(ui.aplicar.hidden, false);
+  // Un rechazo o un corte conservan la petición para repetirla.
+  await preview({mounts: [], changes: ['+ UUID=x'], plan_id: 'p1'});
+  for (const status of [409, 503]) {
+    replies.push([status]);
+    await ui.aplicar.onclick();
+    assert.equal(ui.aplicar.hidden, false);
+    if (status === 409) assert.match(ui.aviso.textContent, /en curso/);
+  }
+  const saved = [{...drive, volumes: [volume]}];
+  const job = {id: 'j1', operation: 'storage.apply', state: 'running', step: 'mount', finished_at: 1};
+  replies.push([202, {job}]);
+  const applying = ui.aplicar.onclick();
+  await tick();
+  assert.deepEqual(JSON.parse(calls.at(-1).options.body),
+    {roles: {library: {uuid, disk: 'serial:123'}}, plan_id: 'p1', request_id: 'peticion-' + requests});
+  assert.deepEqual(calls.at(-1).options.body, calls.at(-2).options.body);
+  assert.match(ui.trabajo.textContent, /montando/);
+  assert.equal(ui.previsualizar.disabled, true);
+  const done = {...job, state: 'succeeded'};
+  replies.push([200, {job: done}], [200, {disks: saved, assigned: {library: {uuid, disk: 'serial:123'}}}], [200, {jobs: [done]}]);
+  poll();
+  await applying;
+  assert.equal(calls.at(-3).url, '/api/v1/jobs/j1');
+  assert.match(ui.trabajo.textContent, /Cambios aplicados/);
+  assert.equal(ui.library.value, uuid);
+  assert.equal(ui.aplicar.hidden, true);
+  await scan(saved, {}, [{...job, state: 'failed', error: 'disk_busy', recovery: 'restored'}]);
+  assert.match(ui.trabajo.textContent, /en uso[^]*recuperado/);
+  assert.equal(ui.library.value, '');
+  // Tras recargar la página, la lectura periódica sigue un trabajo en marcha.
+  await scan(saved, {}, [job]);
+  replies.push([200, {}], [200, {job: done}], [200, {disks: saved, assigned: {}}], [200, {jobs: [done]}]);
+  await poll();
+  await tick();
+  assert.equal(replies.length, 0);
+  assert.match(ui.trabajo.textContent, /Cambios aplicados/);
   const stamp = ui.parte.textContent;
   replies.push([503]);
   await poll();
@@ -160,6 +218,7 @@ async function test() {
   assert.equal(ui.historial.childElementCount, 0);
   assert.equal(ui.discos.childElementCount, 0);
   assert.equal(ui.funciones.hidden, true);
+  assert.equal(ui.trabajo.textContent, '');
   assert.equal(ui.library.childElementCount, 0);
   assert.equal(ui.interfaces.childElementCount, 0);
   assert.equal(ui.ram.textContent, '');
