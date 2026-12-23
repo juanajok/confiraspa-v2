@@ -12,8 +12,9 @@ import time
 import unittest
 import uuid
 from pathlib import Path
+from unittest.mock import patch
 
-from aiohttp import ClientSession, CookieJar, web
+from aiohttp import ClientSession, CookieJar, TCPConnector, web
 
 from confitura.executor import Executor
 from confitura.jobs import Operation
@@ -76,7 +77,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.post("setup", origin="https://otro.local", **args)).status, 403)
         self.assertEqual((await self.post("setup", code="x", password=self.password)).status, 401)
         self.pair["expires"] = 0
-        self.assertEqual((await self.post("setup", **args)).status, 401)
+        self.assertEqual((await self.post("setup", **args)).status, 410)
         for _ in range(6):
             await self.post("setup", **args)
         self.assertEqual((await self.post("setup", **args)).status, 429)
@@ -122,6 +123,28 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
                 pass
             executor.peers = {}
             self.assertEqual((await self.get("/api/v1/jobs")).status, 503)
+
+    async def test_attempts_by_address(self):
+        # En Linux todo 127.0.0.0/8 es local: cada origen simula otro equipo.
+        async def attempt(peer, password):
+            async with ClientSession(connector=TCPConnector(local_addr=(peer, 0))) as client:
+                async with client.post(self.url + "/api/v1/auth/login", json={"password": password},
+                                       ssl=self.client_tls,
+                                       headers={"Origin": self.url, "X-Confitura": "1"}) as response:
+                    return response.status
+
+        self.assertEqual((await self.post("setup", code=self.code, password=self.password)).status, 200)
+        with patch("confitura.server.derive", lambda password, salt: b""):
+            for _ in range(8):
+                self.assertEqual(await attempt("127.0.0.2", "incorrecta-larga"), 401)
+            self.assertEqual(await attempt("127.0.0.2", self.password), 429)
+        self.assertEqual(await attempt("127.0.0.3", self.password), 200)
+        with patch("confitura.server.derive", lambda password, salt: b""):
+            for peer in ("127.0.0.4", "127.0.0.5"):
+                for _ in range(8):
+                    self.assertEqual(await attempt(peer, "incorrecta-larga"), 401)
+        # El límite total acota el coste aunque cambie la dirección.
+        self.assertEqual(await attempt("127.0.0.3", self.password), 429)
 
     async def test_format(self):
         await self.post("setup", code=self.code, password=self.password)

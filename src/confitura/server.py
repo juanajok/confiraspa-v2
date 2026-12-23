@@ -24,6 +24,10 @@ from .system import snapshot
 NETWORKS = tuple(map(ip_network, ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 COOKIE = "__Host-confitura"
 LIFETIME = 12 * 3600
+# SECURITY: intentos fallidos por minuto. El límite por dirección evita que un
+# equipo bloquee a los demás; el total acota el coste de scrypt (128 MiB por intento).
+PEER_ATTEMPTS = 8
+TOTAL_ATTEMPTS = 24
 
 
 def derive(password, salt):
@@ -74,13 +78,14 @@ def create_app(state, assets, pairing, executor=SOCKET):
     async def session(request):
         return web.json_response({"setup": owner is None, "authenticated": authenticated(request)})
 
-    def limit_attempts():
+    def limit_attempts(remote):
         now = time.monotonic()
-        while attempts and attempts[0] <= now - 60:
+        while attempts and attempts[0][0] <= now - 60:
             attempts.popleft()
-        if len(attempts) >= 8:
+        if (len(attempts) >= TOTAL_ATTEMPTS
+                or sum(peer == remote for _, peer in attempts) >= PEER_ATTEMPTS):
             raise web.HTTPTooManyRequests()
-        attempts.append(now)
+        attempts.append((now, remote))
 
     async def login(request):
         nonlocal owner
@@ -101,11 +106,12 @@ def create_app(state, assets, pairing, executor=SOCKET):
         async with lock:
             if enrolling != (owner is None):
                 raise web.HTTPConflict()
-            limit_attempts()
+            limit_attempts(request.remote)
             if enrolling:
+                if time.time() >= pairing["expires"]:
+                    raise web.HTTPGone()
                 code = data.get("code")
                 if (not isinstance(code, str) or not code.isascii()
-                        or time.time() >= pairing["expires"]
                         or not secrets.compare_digest(hashlib.sha256(code.encode()).hexdigest(), pairing["digest"])):
                     raise web.HTTPUnauthorized()
                 salt = secrets.token_bytes(16)
@@ -194,7 +200,7 @@ def create_app(state, assets, pairing, executor=SOCKET):
         if not isinstance(password, str) or not 12 <= len(password) <= 256:
             raise web.HTTPForbidden()
         async with lock:
-            limit_attempts()
+            limit_attempts(request.remote)
             try:
                 verifier = await asyncio.to_thread(derive, password, owner[0])
             except UnicodeError:

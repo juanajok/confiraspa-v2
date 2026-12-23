@@ -32,7 +32,7 @@
           <li><b>Servicios</b> <span id="unidades"></span></li>
           <li><b>Mantenimiento</b> <span id="tareas"></span></li>
         </ol>
-        <p id="alarmas" role="status"></p>
+        <div role="status"><ul id="alarmas"></ul></div>
         <form id="acceso" hidden>
           <div class="campo" id="alta">
             <label for="codigo">Código de la terminal SSH</label>
@@ -76,6 +76,8 @@
       <section>
         <h2>Diagnóstico</h2>
         <dl>
+          <div><dt>Espacio en disco</dt><dd id="espacio"></dd></div>
+          <div><dt>Memoria</dt><dd id="memoria"></dd></div>
           <div><dt>Temperatura</dt><dd id="calor"></dd></div>
           <div><dt>Baja tensión</dt><dd id="tension"></dd></div>
           <div><dt>Límite térmico de CPU</dt><dd id="limite"></dd></div>
