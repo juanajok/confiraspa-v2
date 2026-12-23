@@ -6,6 +6,8 @@
 #
 # Uso: bash tests/test_amule.sh
 
+# Los fragmentos entre comillas simples los expande el bash hijo, no este.
+# shellcheck disable=SC2016
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -31,7 +33,7 @@ check() {  # check <descripción> <comando...>
 
 # Uso: run_case <nombre> <texto de amuleapi --help, o vacío si no está instalado>
 run_case() {
-    local name="$1" help_text="$2" out="${TMP}/$1"
+    local help_text="$2" out="${TMP}/$1"
     mkdir -p "${out}"
     rm -f "${TMP}/bin/amuleapi"
     if [[ -n "${help_text}" ]]; then
