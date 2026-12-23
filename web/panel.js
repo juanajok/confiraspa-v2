@@ -48,7 +48,7 @@ function showForm(first) {
   ui.funciones.hidden = true;
   clearPlan();
   clearFormat();
-  notice('', ui.avisoDiscos);
+  clearActionNotices();
   edited.clear();
   jobId = null;
   ui.trabajo.textContent = '';
@@ -74,9 +74,15 @@ function forget() {
 }
 
 // Las regiones vivas se anuncian al cambiar: no se reescribe un texto idéntico.
-// Los avisos de discos van en su sección: arriba quedarían fuera de la pantalla.
+// Los avisos de discos y de «Salir» van junto a sus botones: aquí quedarían fuera de la
+// pantalla al bajar por la página.
 function notice(text, place = ui.aviso) {
   if (place.textContent !== text) place.textContent = text;
+}
+
+function clearActionNotices() {
+  notice('', ui.avisoDiscos);
+  notice('', ui.avisoSalir);
 }
 
 let shownAlarms = '';
@@ -636,7 +642,7 @@ function failed(kind, status) {
     }
     ui.acciones.hidden = false;
   }
-  notice(explain(kind, status), diskActions.includes(kind) ? ui.avisoDiscos : ui.aviso);
+  notice(explain(kind, status), kind === 'salir' ? ui.avisoSalir : diskActions.includes(kind) ? ui.avisoDiscos : ui.aviso);
 }
 
 // kind: auto (temporizador), leer (Actualizar), entrar, salir o una de diskActions.
@@ -653,10 +659,10 @@ async function run(action, kind) {
   enterLabel();
   if (kind === 'entrar') ui.entrar.textContent = 'Comprobando…';
   if (kind === 'leer') ui.actualizar.textContent = 'Actualizando…';
-  // La lectura automática no borra un aviso de discos: puede que aún no se haya leído.
+  // La lectura automática no borra los avisos de una acción: puede que aún no se haya leído.
   if (kind !== 'auto') {
     notice('');
-    notice('', ui.avisoDiscos);
+    clearActionNotices();
   }
   let retry = false;
   try {
