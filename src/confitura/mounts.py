@@ -180,13 +180,13 @@ def _failed(*errors):
     return {"errors": list(errors), "mounts": [], "changes": [], "plan_id": None}
 
 
-def plan(roles, disks, fstab=Path("/etc/fstab"), base=Path("/")):
+def plan(roles, disks, fstab=Path("/etc/fstab"), base=Path("/"), busy=None):
     """Calcula el bloque de fstab para la selección completa, sin aplicarlo."""
     try:
         text = read(fstab)
     except (OSError, ValueError):
         return _failed("No se puede leer o interpretar /etc/fstab.")
-    preview, before, after = prepare(roles, disks, text, base)
+    preview, before, after = prepare(roles, disks, text, base, busy)
     uuid = volume_of(after, SHARED)
     if uuid and uuid != volume_of(before, SHARED):
         for path in before:
@@ -199,8 +199,11 @@ def plan(roles, disks, fstab=Path("/etc/fstab"), base=Path("/")):
     return preview
 
 
-def prepare(roles, disks, text, base=Path("/")):
-    """Devuelve la vista previa y las líneas propias, por ruta, de antes y de después."""
+def prepare(roles, disks, text, base=Path("/"), busy=None):
+    """Devuelve la vista previa y las líneas propias, por ruta, de antes y de después.
+
+    busy indica qué aplicación en marcha usa cada ruta. Cambiarla la detendría.
+    """
     errors, mounts = [], []
     if disks is None:
         return _failed("No se han podido consultar los discos."), {}, {}
@@ -264,6 +267,10 @@ def prepare(roles, disks, text, base=Path("/")):
         else:
             line = f"UUID={volume['uuid']} {target} ext4 {OPTIONS} 0 2"
         add(role, target, line, disk, volume)
+    for path, app in (busy or {}).items():
+        if managed.get(path) != lines.get(path) or volume_of(managed, path) != volume_of(lines, path):
+            name = next(NAMES[role] for role, target in ROLES.items() if target == path)
+            errors.append(f"{name}: {app} la está usando. Detén antes {app}.")
     if errors:
         return _failed(*dict.fromkeys(errors)), {}, {}
     # SECURITY: solo salen líneas del bloque propio. El resto de fstab puede

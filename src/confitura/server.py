@@ -15,6 +15,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from . import apps as applications
 from . import catalog
 from .account import digest, weak
 from .client import SOCKET, call
@@ -165,7 +166,7 @@ def create_app(state, assets, pairing, executor=SOCKET):
         except (ValueError, LookupError, RecursionError):
             raise web.HTTPBadRequest()
         # Se vuelve a leer: la selección puede proceder de una consulta antigua.
-        return web.json_response(await asyncio.to_thread(lambda: plan(roles, inventory())))
+        return web.json_response(await asyncio.to_thread(lambda: plan(roles, inventory(), busy=applications.in_use())))
 
     async def storage_apply(request):
         if not authenticated(request):
@@ -196,6 +197,43 @@ def create_app(state, assets, pairing, executor=SOCKET):
             return catalog.plan(chosen, backup, disks, assigned(disks or []))
 
         return web.json_response(await asyncio.to_thread(preview_apps))
+
+    async def install_plan(request):
+        if not authenticated(request):
+            raise web.HTTPUnauthorized()
+        try:
+            data = await request.json()
+        except (ValueError, LookupError, RecursionError):
+            raise web.HTTPBadRequest()
+        if not isinstance(data, dict) or set(data) != {"app"} or data["app"] not in list(applications.APPS):
+            raise web.HTTPBadRequest()
+
+        def preview_install():
+            disks = inventory()
+            return applications.preview(data["app"], disks, assigned(disks or []))
+
+        return web.json_response(await asyncio.to_thread(preview_install))
+
+    async def install(request):
+        if not authenticated(request):
+            raise web.HTTPUnauthorized()
+        try:
+            data = await request.json()
+        except (ValueError, LookupError, RecursionError):
+            raise web.HTTPBadRequest()
+        if not isinstance(data, dict) or set(data) != {"app", "plan_id", "password", "request_id"}:
+            raise web.HTTPBadRequest()
+        password = data["password"]
+        if not applications.valid_password(password) or weak(password):
+            raise web.HTTPUnprocessableEntity()
+        # SECURITY: Samba guarda la contraseña con un resumen débil. Si fuera la misma,
+        # quien lo leyera podría entrar en el panel. Cada comprobación cuenta como intento
+        # de acceso: si no, serviría para adivinar la contraseña del panel.
+        async with lock:
+            limit_attempts(request.remote)
+            if secrets.compare_digest(await asyncio.to_thread(derive, password, owner[0]), owner[1]):
+                raise web.HTTPUnprocessableEntity()
+        return await submit("app.install", data)
 
     async def format_plan(request):
         if not authenticated(request):
@@ -281,6 +319,8 @@ def create_app(state, assets, pairing, executor=SOCKET):
     app.router.add_post("/api/v1/storage/format", format_disk)
     app.router.add_get("/api/v1/catalog", apps)
     app.router.add_post("/api/v1/catalog/plan", apps_plan)
+    app.router.add_post("/api/v1/apps/plan", install_plan)
+    app.router.add_post("/api/v1/apps/install", install)
     app.router.add_get("/api/v1/jobs", jobs)
     app.router.add_get("/api/v1/jobs/{job:[0-9a-f]{16}}", jobs)
     return app

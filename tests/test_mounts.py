@@ -56,6 +56,20 @@ class MountTests(unittest.TestCase):
         self.assertEqual(self.plan(library=choose(ONE, "sda"), backup=choose(TWO, "sdb"))["changes"], [])
         self.assertEqual(self.plan(library=choose(ONE, "sda"))["changes"], ["- " + block[1]])
 
+    def test_role_in_use(self):
+        """Una aplicación en marcha impide cambiar su disco, pero no los demás."""
+        library, backup = choose(ONE, "sda"), choose(TWO, "sdb")
+        block = [line[2:] for line in self.plan(library=library)["changes"]]
+        self.fstab.write_text("\n".join([self.fstab.read_text(), BEGIN, *block, END, ""]))
+
+        def busy(**roles):
+            return plan(roles, self.disks, self.fstab, self.base, {ROLES["library"]: "Samba"})
+
+        self.assertEqual(busy(library=library)["errors"], [])
+        self.assertEqual(busy(library=library, backup=backup)["errors"], [])
+        for roles in ({}, {"library": choose(TWO, "sdb")}, {"library": library, "downloads": library}):
+            self.assertIn("Detén antes Samba", " ".join(busy(**roles)["errors"]))
+
     def test_other_entries_stay_private(self):
         self.fstab.write_text("//nas/x /mnt/x cifs password=secreto 0 0\n")
         self.assertNotIn("secreto", json.dumps(self.plan(library=choose(ONE, "sda"))))

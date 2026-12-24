@@ -1,6 +1,7 @@
 """Terminal de Confitura. Sin argumentos muestra las lecturas del equipo."""
 
 import argparse
+import getpass
 import json
 import os
 import sqlite3
@@ -9,7 +10,7 @@ import sys
 import time
 import uuid
 
-from . import account, catalog, formatting
+from . import account, apps, catalog, formatting
 from .apply import ERRORS, RECOVERY
 from .client import call
 from .mounts import NAMES, ROLES, SHARED, annotate, assigned, plan
@@ -55,7 +56,7 @@ def show_mounts(disks, current):
     return 0
 
 
-def finish(answer, done, errors):
+def finish(answer, done, errors, recovery=RECOVERY):
     """Espera al trabajo y muestra el resultado."""
     if answer.get("error") == "busy":
         return warn("Hay otro trabajo o una instalación en curso. No se ha cambiado nada.")
@@ -66,7 +67,7 @@ def finish(answer, done, errors):
     if job["state"] == "succeeded":
         print(done)
         return 0
-    return warn({**ERRORS, **errors}.get(job["error"], job["error"]) + " " + RECOVERY[job["recovery"]])
+    return warn({**ERRORS, **errors}.get(job["error"], job["error"]) + " " + recovery[job["recovery"]])
 
 
 def format_disk(options):
@@ -100,6 +101,38 @@ def format_disk(options):
     return finish(answer, "Disco formateado. Asígnalo con sudo confitura montajes", formatting.ERRORS)
 
 
+def install(options):
+    call("job.list")  # Comprueba el permiso antes de preguntar nada.
+    disks = inventory()
+    result = apps.preview(options.app, disks, assigned(disks or []))
+    if result["errors"]:
+        return warn("\n".join(result["errors"]))
+    if result["installed"]:
+        print(f"{result['name']} ya está instalado. Se repetirá la configuración con la contraseña nueva.")
+    else:
+        print(f"Se instalará {result['name']} desde los repositorios de este equipo.")
+    print(f"Compartirá {result['path']} con el usuario {result['user']}, solo en tu red.")
+    for text in result["warnings"]:
+        print("Aviso:", text)
+    print("Elige una contraseña para las carpetas, distinta de la de Confitura.")
+    print("De 10 a 64 caracteres, sin tildes ni eñes.")
+    try:
+        password = getpass.getpass("Contraseña: ")
+        repeated = getpass.getpass("Repítela: ")
+    except EOFError:
+        return warn("\nNo se ha cambiado nada.")
+    if password != repeated:
+        return warn("No coinciden. No se ha cambiado nada.")
+    if not apps.valid_password(password) or account.weak(password):
+        return warn("La contraseña no vale o es demasiado fácil. No se ha cambiado nada.")
+    print("Instalando. Puede tardar varios minutos.")
+    answer = call("app.install", {"app": options.app, "plan_id": result["plan_id"], "password": password},
+                  str(uuid.uuid4()))
+    return finish(answer, f"{result['name']} está listo. Abre \\\\IP-DE-LA-RASPBERRY\\{result['share']} en Windows o "
+                  f"smb://IP-DE-LA-RASPBERRY/{result['share']} en Mac, con el usuario {result['user']}.",
+                  apps.ERRORS, {**RECOVERY, **apps.RECOVERY})
+
+
 def applications(options):
     """Solo lee: no hace falta permiso de administración."""
     if not options.apps and not options.copias:
@@ -112,7 +145,7 @@ def applications(options):
         return 0
     disks = inventory()
     result = catalog.plan(list(dict.fromkeys(options.apps)), options.copias, disks, assigned(disks or []))
-    print("Vista previa. Confitura todavía no instala aplicaciones.")
+    print("Vista previa. Por ahora Confitura solo instala Samba, con sudo confitura instalar samba")
     for app in result["apps"]:
         print(f"{app['name']}: " + ("ya está instalada" if app["installed"] else f"se instalaría desde {app['source']}")
               + (f". Hace falta para {', '.join(app['required_by'])}" if app["required_by"] else ""))
@@ -141,7 +174,7 @@ def mounts(options):
     for role, volume in changes.items():
         roles[role] = {"uuid": volume, "disk": where.get(volume)}
     roles = {role: choice for role, choice in roles.items() if role not in removed}
-    preview = plan(roles, disks)
+    preview = plan(roles, disks, busy=apps.in_use())
     if preview["errors"]:
         return warn("\n".join(preview["errors"]))
     if not preview["changes"] and all(m["mounted"] for m in preview["mounts"]):
@@ -207,6 +240,9 @@ def main(arguments=None):
                                   description="Sin aplicaciones muestra el catálogo. No instala nada.")
     command.add_argument("apps", nargs="*", metavar="APLICACIÓN", help="por ejemplo sonarr")
     command.add_argument("--copias", action="store_true", help="incluye la copia local diaria")
+    command = commands.add_parser("instalar", help="instala una aplicación o cambia su contraseña",
+                                  description="Pide la contraseña de las carpetas compartidas.")
+    command.add_argument("app", choices=list(apps.APPS), help="por ahora, solo samba")
     options = parser.parse_args(arguments)
     if options.command == "aplicaciones" and not set(options.apps) <= set(catalog.APPS):
         parser.error("aplicación desconocida. Consulta confitura aplicaciones")
@@ -215,7 +251,7 @@ def main(arguments=None):
         return 0
     try:
         return {"trabajos": lambda options: show_jobs(), "montajes": mounts,
-                "formatear": format_disk, "aplicaciones": applications,
+                "formatear": format_disk, "aplicaciones": applications, "instalar": install,
                 "restablecer": lambda options: restore_access()}[options.command](options)
     except PermissionError:
         return warn("Hace falta permiso de administración. Usa sudo confitura " + options.command)

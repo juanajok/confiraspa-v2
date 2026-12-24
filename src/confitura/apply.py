@@ -61,8 +61,9 @@ def _sync(directory):
 
 class Storage:
     def __init__(self, state, fstab=Path("/etc/fstab"), base=Path("/"),
-                 command=command, mounted=mounted, inventory=inventory):
+                 command=command, mounted=mounted, inventory=inventory, in_use=dict):
         self.state = Path(state) / "storage"
+        self.in_use = in_use
         self.fstab, self.base = fstab, base
         self.command, self.mounted, self.inventory = command, mounted, inventory
 
@@ -87,7 +88,7 @@ class Storage:
             text = read(self.fstab)
         except (OSError, ValueError):
             raise Failure("fstab_unreadable")
-        preview, before, after = prepare(params["roles"], self.inventory(), text, self.base)
+        preview, before, after = prepare(params["roles"], self.inventory(), text, self.base, self.in_use())
         if preview["plan_id"] != params["plan_id"]:
             raise Failure("plan_changed")
         new = render(text, list(after.values()))

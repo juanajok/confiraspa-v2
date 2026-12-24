@@ -155,7 +155,7 @@
     </section>
     <section class="almacen">
       <h2>Aplicaciones</h2>
-      <p>Elige qué quieres tener en el servidor y comprueba qué haría falta. Es una vista previa: Confitura todavía no instala aplicaciones.</p>
+      <p>Elige qué quieres tener en el servidor y comprueba qué haría falta. Por ahora Confitura solo instala Samba, las carpetas compartidas.</p>
       <button class="btn sec" id="consultarCatalogo">Ver aplicaciones</button>
       <form id="catalogo" hidden>
         <fieldset><legend>Empieza con un perfil</legend><div class="casillas" id="perfiles"></div></fieldset>
@@ -164,6 +164,18 @@
       </form>
       <p role="status" id="resumenApps"></p>
       <div id="planApps" class="fichas" hidden></div>
+      <form id="instalacion" hidden>
+        <h3 id="instalacionTitulo"></h3>
+        <p id="instalacionDetalle"></p>
+        <p id="instalacionAviso"></p>
+        <div class="campos">
+          <div class="campo"><label for="claveApp">Contraseña de las carpetas</label><input id="claveApp" type="password" minlength="10" maxlength="64" autocomplete="new-password" aria-describedby="claveAppAyuda" required><span class="ayuda" id="claveAppAyuda">De 10 a 64 caracteres, sin tildes ni eñes. Tiene que ser distinta de la de Confitura.</span></div>
+          <div class="campo"><label for="repetirApp">Repite la contraseña</label><input id="repetirApp" type="password" maxlength="64" autocomplete="new-password" required></div>
+        </div>
+        <button class="btn pri" id="instalarApp"></button>
+        <button class="btn sec" type="button" id="cancelarInstalacion">Cancelar</button>
+      </form>
+      <p role="status" id="trabajoApps"></p>
       <p id="avisoApps" role="alert"></p>
     </section>
     <details>

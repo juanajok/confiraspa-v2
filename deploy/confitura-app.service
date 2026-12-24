@@ -1,0 +1,23 @@
+[Unit]
+Description=Instalación de una aplicación para Confitura
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+# SECURITY: es la única unidad que instala paquetes. La inicia el ejecutor y sin su
+# petición termina sin hacer nada. apt y los scripts de Debian necesitan root, red y
+# escribir en el sistema, así que el aislamiento es mínimo. La protección es que solo
+# admite una lista fija de aplicaciones y los repositorios firmados del equipo.
+# No se ocultan módulos, dispositivos ni /proc/sys: tras un corte, dpkg puede tener que
+# terminar de configurar también un kernel, y a medias el equipo no arrancaría.
+Type=oneshot
+WorkingDirectory=/opt/confitura
+ExecStart=/usr/bin/python3 -BsE -m confitura.apps /var/lib/confitura-executor
+TimeoutStartSec=1800
+UMask=0022
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictRealtime=yes

@@ -113,7 +113,7 @@ class CatalogTests(unittest.TestCase):
 
         self.assertIn("NAS familiar: samba --copias", output())
         text = output("sonarr", "--copias")
-        self.assertRegex(text, r"no instala[^$]*Hace falta para Sonarr[^$]*Copias: sin asignar[^$]*Copia local")
+        self.assertRegex(text, r"solo instala Samba[^$]*Hace falta para Sonarr[^$]*Copias: sin asignar[^$]*Copia local")
         with self.assertRaises(SystemExit), patch("sys.stderr", StringIO()):
             main(["aplicaciones", "otra"])
 

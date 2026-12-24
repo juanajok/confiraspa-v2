@@ -95,9 +95,10 @@ El [panel de lectura](instalacion.md) implementa los tres primeros pasos. La API
 El panel, la terminal y el compilador de Forge leen el mismo [catálogo](../forge/catalog.json). El instalador lo copia junto a la API. Cada aplicación declara funciones de disco, credenciales, requisitos, origen, puerto, cómo se detecta y las rutas que se conservan al desinstalarla.
 
 - `GET /api/v1/catalog` devuelve categorías, perfiles y aplicaciones, con las que ya están instaladas.
-- `POST /api/v1/catalog/plan` recibe `{"apps": ["sonarr"], "backup": false}`. Devuelve la selección efectiva, los discos necesarios y su estado, las credenciales que faltarían y las aplicaciones instaladas que quedan fuera de la selección, que se conservan. Un identificador desconocido responde 400. **No instala nada ni guarda la selección.**
+- `POST /api/v1/catalog/plan` recibe `{"apps": ["sonarr"], "backup": false}`. Devuelve la selección efectiva, los discos necesarios y su estado, las credenciales que faltarían y las aplicaciones instaladas que quedan fuera de la selección, que se conservan. Un identificador desconocido responde 400. **No instala nada ni guarda la selección.** Cada aplicación lleva `status`: `absent`, `managed` si la instaló Confitura o `foreign` si se instaló por otro medio.
+- `POST /api/v1/apps/plan` y `POST /api/v1/apps/install` revisan e instalan una aplicación. Por ahora solo Samba. [Diseño y límites](ejecutor.md#instalar-samba).
 
-Las dos rutas requieren sesión. Las credenciales se nombran, nunca se piden ni se devuelven sus valores.
+Todas requieren sesión. El catálogo nombra las credenciales, sin pedirlas ni devolver sus valores. Solo `apps/install` recibe una contraseña, que no se guarda en Confitura.
 
 - **Selección vacía.** Es válida y sigue vacía, también al compilar. Es el perfil «Solo Confitura».
 - **Dependencias.** Sonarr, Radarr y Lidarr necesitan Transmission. Bazarr necesita Sonarr o Radarr. El panel añade lo que falta e indica quién lo necesita. El compilador no añade nada y rechaza el manifiesto incompleto.

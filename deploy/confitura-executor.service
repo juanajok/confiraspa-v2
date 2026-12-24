@@ -11,6 +11,11 @@ WorkingDirectory=/opt/confitura
 ExecStart=/usr/bin/python3 -BsE -m confitura.executor
 StateDirectory=confitura-executor
 StateDirectoryMode=0700
+# En memoria: por aquí pasa la petición con la contraseña de una aplicación. Se conserva
+# si el ejecutor se reinicia mientras confitura-app.service sigue en marcha.
+RuntimeDirectory=confitura-app
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
 Restart=on-failure
 UMask=0077
 TasksMax=64
