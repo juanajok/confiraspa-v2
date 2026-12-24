@@ -36,13 +36,25 @@
         <form id="acceso" hidden>
           <div class="campo" id="alta">
             <label for="codigo">Código de la terminal SSH</label>
-            <input id="codigo" autocomplete="one-time-code" maxlength="16" spellcheck="false">
+            <input id="codigo" autocomplete="one-time-code" autocapitalize="off" maxlength="40" spellcheck="false" aria-describedby="codigoAyuda">
+            <span class="ayuda" id="codigoAyuda">Son 16 letras y números. Los guiones y las mayúsculas dan igual.</span>
           </div>
           <div class="campo">
             <label for="clave">Contraseña de administración</label>
             <input id="clave" type="password" minlength="12" maxlength="256" required autocomplete="current-password">
           </div>
-          <div class="acciones"><button class="btn pri" id="entrar">Entrar</button></div>
+          <div class="campo" id="repeticion">
+            <label for="repetir">Repite la contraseña</label>
+            <input id="repetir" type="password" maxlength="256" autocomplete="new-password">
+          </div>
+          <div class="acciones">
+            <button class="btn pri" id="entrar">Entrar</button>
+            <button class="btn sec" type="button" id="mostrar">Mostrar contraseña</button>
+          </div>
+          <details id="olvido">
+            <summary>¿Has olvidado la contraseña?</summary>
+            <p>Entra en la Raspberry por SSH y ejecuta <code>sudo confitura restablecer</code>. Te dará un código para crear otra. Tus archivos y tus discos no cambian.</p>
+          </details>
         </form>
         <p id="aviso" role="alert"></p>
         <div class="acciones" id="acciones" hidden><button class="btn" id="actualizar">Actualizar</button></div>
