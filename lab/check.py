@@ -408,6 +408,8 @@ call("/api/v1/storage/plan", {"roles": {}}, 401)
 call("/api/v1/jobs", expected=401)
 call("/api/v1/storage/apply", {"roles": {}}, 401)
 call("/api/v1/storage/format", {"disk": "x"}, 401)
+call("/api/v1/catalog", expected=401)
+call("/api/v1/catalog/plan", {"apps": [], "backup": False}, 401)
 if stage != "repeat":
     # El arranque de ensayo omite el disparo inicial de udev, que publica los UUID.
     subprocess.run(["udevadm", "trigger", "--subsystem-match=block", "--action=add"], check=True)
@@ -468,6 +470,16 @@ if extra:
     assert volume["uuid"] in subprocess.check_output(["/usr/local/bin/confitura", "montajes"], text=True)
 else:
     print("LAB_APPLY skipped (no data disk)")
+offer = json.loads(call("/api/v1/catalog"))
+assert offer["apps"] and not any(app["installed"] for app in offer["apps"]), offer
+empty = json.loads(call("/api/v1/catalog/plan", {"apps": [], "backup": False}))
+assert empty == {"apps": [], "roles": [], "kept": [], "backup": None}, empty
+needed = json.loads(call("/api/v1/catalog/plan", {"apps": ["sonarr"], "backup": False}))
+assert [app["id"] for app in needed["apps"]] == ["transmission", "sonarr"], needed
+expected = "ready" if extra else "missing"
+assert [role["state"] for role in needed["roles"]] == [expected] * 2, needed
+assert "Transmission" in subprocess.check_output(["/usr/local/bin/confitura", "aplicaciones", "sonarr"], text=True)
+print("LAB_CATALOG", len(offer["apps"]), "apps")
 assert data["memory"]["total_bytes"] > 0 and data["root_disk"]["total_bytes"] > 0
 assert data["uptime_seconds"] >= 0
 assert data["model"].startswith("Raspberry Pi")

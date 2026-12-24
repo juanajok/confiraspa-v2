@@ -85,6 +85,22 @@ sudo wipefs --all /dev/sdX?* /dev/sdX
 
 Si el formateo se interrumpe, el disco queda a medias y el panel ofrece repetirlo.
 
+## Elegir aplicaciones
+
+Es una vista previa. Confitura todavía no instala aplicaciones ni guarda la selección.
+
+1. En «Aplicaciones», pulsa «Ver aplicaciones» y elige un perfil. Puedes ajustarlo o dejarlo vacío.
+2. Pulsa «Ver qué hace falta». Verás qué se instalaría, qué se añade porque otra aplicación lo necesita, qué discos faltan por asignar y qué datos se conservan al desinstalar.
+
+Quitar la marca de una aplicación ya instalada no la desinstala.
+
+Por SSH, sin argumentos muestra el catálogo y los perfiles
+
+```bash
+confitura aplicaciones
+confitura aplicaciones sonarr samba --copias
+```
+
 ## Mantenimiento y límites
 
 El servicio escucha por IPv4 en 8443 y admite peticiones de loopback y rangos privados. Esto puede incluir otras redes privadas enrutadas. Evita redirecciones de puertos y proxies. Si el cortafuegos bloquea la conexión, revisa su política para tu subred. El panel no necesita acceso desde Internet.

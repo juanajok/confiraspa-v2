@@ -12,7 +12,7 @@ El propietario instala Raspberry Pi OS, ejecuta un comando por SSH y continúa e
 | [API](../src/confitura/server.py) | aiohttp sirve los archivos del panel y la API autenticada | Cuenta única en SQLite, sesiones en memoria. Consulta los trabajos al ejecutor. |
 | [Ejecutor](../src/confitura/executor.py) | Proceso root separado que aplica los montajes y formateos autorizados, guarda el historial y responde por un socket local | Solo modifica el bloque de Confitura en `fstab` y sus montajes. [Formatea](ejecutor.md#formatear) con una unidad aparte y solo discos sin contenido reconocible. |
 | [src/confitura/](../src/confitura/system.py) | Lectura local de Linux y salida JSON por terminal | Solo consulta Linux, iproute2 y systemd. |
-| [forge/](../forge/catalog.json) | Catálogo y compilación del manifiesto v1 | F0 aplica nombre y zona horaria. Deja pendientes servicios, discos y copias. |
+| [forge/](../forge/catalog.json) | [Catálogo](#catálogo-de-aplicaciones) y compilación del manifiesto v1 | F0 aplica nombre y zona horaria. Deja pendientes servicios, discos y copias. |
 | [spike/](../spike/README.md) | Experimento de API, socket Unix y trabajos en SQLite | Los procesos de prueba comparten usuario. Queda fuera del despliegue. |
 | [Confiraspa](confiraspa/README.md) | Aprovisionamiento existente por Bash | Conserva las rutas de `bootstrap.sh`, `install.sh`, `lib/`, `configs/` y `scripts/`. |
 
@@ -90,12 +90,26 @@ El [panel de lectura](instalacion.md) implementa los tres primeros pasos. La API
 
 «Aplicar cambios» envía la misma selección con su `plan_id` y un `request_id` a `POST /api/v1/storage/apply`. El ejecutor recalcula el plan, sustituye `fstab`, monta, verifica y deshace el cambio si algo falla. [Pasos y recuperación](ejecutor.md#aplicar-los-montajes).
 
+## Catálogo de aplicaciones
+
+El panel, la terminal y el compilador de Forge leen el mismo [catálogo](../forge/catalog.json). El instalador lo copia junto a la API. Cada aplicación declara funciones de disco, credenciales, requisitos, origen, puerto, cómo se detecta y las rutas que se conservan al desinstalarla.
+
+- `GET /api/v1/catalog` devuelve categorías, perfiles y aplicaciones, con las que ya están instaladas.
+- `POST /api/v1/catalog/plan` recibe `{"apps": ["sonarr"], "backup": false}`. Devuelve la selección efectiva, los discos necesarios y su estado, las credenciales que faltarían y las aplicaciones instaladas que quedan fuera de la selección, que se conservan. Un identificador desconocido responde 400. **No instala nada ni guarda la selección.**
+
+Las dos rutas requieren sesión. Las credenciales se nombran, nunca se piden ni se devuelven sus valores.
+
+- **Selección vacía.** Es válida y sigue vacía, también al compilar. Es el perfil «Solo Confitura».
+- **Dependencias.** Sonarr, Radarr y Lidarr necesitan Transmission. Bazarr necesita Sonarr o Radarr. El panel añade lo que falta e indica quién lo necesita. El compilador no añade nada y rechaza el manifiesto incompleto.
+- **Copias.** La copia local es una opción aparte, no una aplicación. rclone queda fuera del catálogo hasta que haya destinos en la nube.
+- **`arr_suite`.** Los manifiestos lo siguen admitiendo como alias de Prowlarr, Radarr y Lidarr. Readarr y Whisparr no se ofrecen.
+
 ## Trabajos
 
 `GET /api/v1/jobs` devuelve los 50 últimos trabajos y `GET /api/v1/jobs/{id}` uno de ellos, con sesión. Responden 503 si el ejecutor no está disponible, sin afectar al resto del panel. Horizonte sigue el cambio en marcha y muestra el resultado del último.
 
 ## Condiciones para conectar las piezas
 
-- **Catálogo.** Horizonte simula Radarr por separado y rclone como aplicación. Forge agrupa servicios en `arr_suite` y modela destinos de copias aparte. Hay que resolver esas diferencias y probar que una selección vacía sigue vacía al compilar antes de habilitar «Aplicar».
+- **Instalación.** El catálogo ofrece Prowlarr, Radarr y Lidarr por separado, pero `arr_suite.sh` los instala juntos, además de Readarr y Whisparr. No se puede usar tal cual para instalar la selección.
 - **Permisos.** Probar API, ejecutor y usuario ajeno con identidades distintas. Verificar el rechazo de operaciones desconocidas y el tratamiento de trabajos interrumpidos antes de autorizar cambios reales.
 - **Primera instalación.** En una Pi de prueba, verificar instalación y repetición, emparejamiento, diagnóstico y selección vacía. Después probar el ciclo de un único servicio, incluida la retirada conservando datos. La preparación destructiva de discos requiere una revisión propia con identificación del dispositivo y confirmación explícita.

@@ -279,7 +279,8 @@ def validate_manifest(doc, catalog, zoneinfo):
     if "apps" in doc:
         apps = expect_mapping(doc["apps"], "apps", {"enabled"})
         if "enabled" in apps:
-            expect_unique_list(apps["enabled"], "apps.enabled", set(catalog["apps"]), "IDs del catálogo")
+            expect_unique_list(apps["enabled"], "apps.enabled", set(catalog["apps"]) | set(catalog["aliases"]),
+                               "IDs del catálogo")
     if "backup" in doc:
         backup = expect_mapping(doc["backup"], "backup", {"schedule", "retention", "destinations"})
         if "schedule" in backup:
@@ -308,7 +309,9 @@ def resolve(doc, catalog):
 
     roles_in = pick(doc, profile, common, "storage", "roles")
     roles = [r for r in ROLE_ORDER if r in roles_in]
-    apps_in = pick(doc, profile, common, "apps", "enabled")
+    # Un alias agrupa varias apps: arr_suite es anterior a su separación en el catálogo.
+    apps_in = {app for item in pick(doc, profile, common, "apps", "enabled")
+               for app in catalog["aliases"].get(item, [item])}
     apps = [a for a in catalog["apps"] if a in apps_in]
 
     backup = None
@@ -332,6 +335,10 @@ def resolve(doc, catalog):
             if role not in roles:
                 raise ManifestError("apps.enabled",
                                     f"la app {app} requiere el rol {role}, que no está en storage.roles")
+        # El manifiesto debe estar completo: aquí no se añade nada que no figure en él.
+        for group in catalog["apps"][app]["requires"]:
+            if not any(other in apps for other in group):
+                raise ManifestError("apps.enabled", f"la app {app} requiere {' o '.join(group)}")
     if backup:
         for i, dest in enumerate(backup["destinations"]):
             if dest["role"] not in roles:

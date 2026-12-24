@@ -71,6 +71,8 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.post("../storage/apply", roles={})).status, 401)
         self.assertEqual((await self.post("../storage/format/plan", disk="x")).status, 401)
         self.assertEqual((await self.post("../storage/format", disk="x")).status, 401)
+        self.assertEqual((await self.get("/api/v1/catalog")).status, 401)
+        self.assertEqual((await self.post("../catalog/plan", apps=[], backup=False)).status, 401)
         self.assertEqual((await self.get("/api/v1/jobs")).status, 401)
         self.assertEqual((await self.get("/api/v1/jobs/" + "0" * 16)).status, 401)
         args = dict(code=self.code, password=self.password)
@@ -145,6 +147,18 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(await attempt(peer, "incorrecta-larga"), 401)
         # El límite total acota el coste aunque cambie la dirección.
         self.assertEqual(await attempt("127.0.0.3", self.password), 429)
+
+    async def test_catalog(self):
+        await self.post("setup", code=self.code, password=self.password)
+        data = await (await self.get("/api/v1/catalog")).json()
+        self.assertIn("samba", [app["id"] for app in data["apps"]])
+        for bad in ({}, {"apps": []}, {"apps": ["otra"], "backup": False}, {"apps": [], "backup": 0}):
+            self.assertEqual((await self.post("../catalog/plan", **bad)).status, 400)
+        with patch("confitura.server.inventory", lambda: None):
+            answer = await self.post("../catalog/plan", apps=["sonarr"], backup=False)
+        result = await answer.json()
+        self.assertEqual([app["id"] for app in result["apps"]], ["transmission", "sonarr"])
+        self.assertEqual({role["state"] for role in result["roles"]}, {"unknown"})
 
     async def test_format(self):
         await self.post("setup", code=self.code, password=self.password)

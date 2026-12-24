@@ -15,6 +15,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from . import catalog
 from .client import SOCKET, call
 from .formatting import annotate_format, preview
 from .mounts import annotate, assigned, parse_roles, plan
@@ -173,6 +174,25 @@ def create_app(state, assets, pairing, executor=SOCKET):
             raise web.HTTPBadRequest()
         return await submit("storage.apply", data)
 
+    async def apps(request):
+        if not authenticated(request):
+            raise web.HTTPUnauthorized()
+        return web.json_response(await asyncio.to_thread(catalog.describe))
+
+    async def apps_plan(request):
+        if not authenticated(request):
+            raise web.HTTPUnauthorized()
+        try:
+            chosen, backup = catalog.parse(await request.json())
+        except (ValueError, LookupError, RecursionError):
+            raise web.HTTPBadRequest()
+
+        def preview_apps():
+            disks = inventory()
+            return catalog.plan(chosen, backup, disks, assigned(disks or []))
+
+        return web.json_response(await asyncio.to_thread(preview_apps))
+
     async def format_plan(request):
         if not authenticated(request):
             raise web.HTTPUnauthorized()
@@ -255,6 +275,8 @@ def create_app(state, assets, pairing, executor=SOCKET):
     app.router.add_post("/api/v1/storage/apply", storage_apply)
     app.router.add_post("/api/v1/storage/format/plan", format_plan)
     app.router.add_post("/api/v1/storage/format", format_disk)
+    app.router.add_get("/api/v1/catalog", apps)
+    app.router.add_post("/api/v1/catalog/plan", apps_plan)
     app.router.add_get("/api/v1/jobs", jobs)
     app.router.add_get("/api/v1/jobs/{job:[0-9a-f]{16}}", jobs)
     return app

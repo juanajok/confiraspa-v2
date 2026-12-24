@@ -94,6 +94,26 @@ profile: nas_familiar
 backup: {destinations: []}'
 check "backup.destinations: [] deshabilita el backup" "jq -e '.backup == null' '$TMP/c/normalized.json' >/dev/null"
 
+compile 'schema_version: 1
+profile: solo_confitura'
+check "solo_confitura no añade nada" "jq -e '.apps.enabled == [] and .storage.roles == [] and .backup == null' '$TMP/c/normalized.json' >/dev/null"
+compile 'schema_version: 1
+profile: todo
+apps: {enabled: []}'
+check "una selección vacía sigue vacía en cualquier perfil" "[[ \$crc -eq 0 ]] && jq -e '.apps.enabled == []' '$TMP/c/normalized.json' >/dev/null"
+compile 'schema_version: 1
+profile: descargas
+apps: {enabled: [arr_suite, radarr, transmission]}'
+check "arr_suite equivale a sus aplicaciones" "jq -e '.apps.enabled == [\"transmission\",\"prowlarr\",\"radarr\",\"lidarr\"]' '$TMP/c/normalized.json' >/dev/null"
+for name in $(jq -r '.profiles | keys[]' "$REPO_ROOT_REAL/forge/catalog.json"); do
+    compile "schema_version: 1
+profile: $name"
+    check "el perfil $name compila" '[[ $crc -eq 0 ]]'
+done
+expect_invalid "dependencia ausente" 'schema_version: 1
+profile: descargas
+apps: {enabled: [sonarr]}'
+
 expect_invalid "clave duplicada" 'schema_version: 1
 profile: todo
 profile: todo'

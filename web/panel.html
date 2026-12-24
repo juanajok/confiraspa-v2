@@ -141,6 +141,19 @@
       </form>
       <p id="avisoDiscos" role="alert"></p>
     </section>
+    <section class="almacen">
+      <h2>Aplicaciones</h2>
+      <p>Elige qué quieres tener en el servidor y comprueba qué haría falta. Es una vista previa: Confitura todavía no instala aplicaciones.</p>
+      <button class="btn sec" id="consultarCatalogo">Ver aplicaciones</button>
+      <form id="catalogo" hidden>
+        <fieldset><legend>Empieza con un perfil</legend><div class="casillas" id="perfiles"></div></fieldset>
+        <fieldset><legend>Ajusta la selección</legend><div id="listaApps"></div></fieldset>
+        <button class="btn sec" id="revisarApps">Ver qué hace falta</button>
+      </form>
+      <p role="status" id="resumenApps"></p>
+      <div id="planApps" class="fichas" hidden></div>
+      <p id="avisoApps" role="alert"></p>
+    </section>
     <details>
       <summary>Historial de esta pestaña · últimas 60 lecturas</summary>
       <table><thead><tr><th>Hora</th><th>CPU</th><th>RAM</th><th>Temp.</th><th>Avisos</th></tr></thead>
