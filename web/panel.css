@@ -9,6 +9,8 @@
 .suelo path{stroke:var(--rejilla);fill:none}
 #titulo{overflow-wrap:anywhere;margin-top:12px}
 #aviso{color:var(--aviso);margin-bottom:18px}
+#avisoSalir{color:var(--aviso)}
+#avisoSalir:not(:empty){padding-bottom:12px}
 #acceso{max-width:440px}
 #olvido{padding:18px 0 0;overflow:visible}
 #olvido summary{border:0;padding-block:10px}

@@ -357,7 +357,7 @@ async function test() {
   await tick();
   const resume = poll;
   await ui.salir.onclick();
-  assert.match(ui.aviso.textContent, /No se ha podido cerrar/);
+  assert.match(ui.avisoSalir.textContent, /No se ha podido cerrar/);
   assert.equal(ui.previsualizar.disabled, false);
   const before = calls.length;
   resume();
@@ -447,8 +447,15 @@ async function test() {
   ui.salir.onclick();
   await tick();
   assert.match(calls.at(-1).url, /logout/);
-  assert.match(ui.aviso.textContent, /No se ha podido cerrar/);
+  assert.match(ui.avisoSalir.textContent, /No se ha podido cerrar/);
+  assert.equal(ui.aviso.textContent, '');
   assert.equal(ui.estado.hidden, false);
+  // La lectura automática no lo borra. Otra acción, sí.
+  await send();
+  assert.match(ui.avisoSalir.textContent, /No se ha podido cerrar/);
+  replies.push([200, structuredClone(sample)]);
+  await ui.actualizar.onclick();
+  assert.equal(ui.avisoSalir.textContent, '');
   const stamp = ui.parte.textContent;
   replies.push([503]);
   await poll();
