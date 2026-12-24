@@ -15,6 +15,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from .account import digest, weak
 from .client import SOCKET, call
 from .formatting import annotate_format, preview
 from .mounts import annotate, assigned, parse_roles, plan
@@ -106,13 +107,16 @@ def create_app(state, assets, pairing, executor=SOCKET):
         async with lock:
             if enrolling != (owner is None):
                 raise web.HTTPConflict()
+            # Solo al crearla: una cuenta anterior a esta regla debe poder entrar.
+            if enrolling and weak(password):
+                raise web.HTTPUnprocessableEntity()
             limit_attempts(request.remote)
             if enrolling:
                 if time.time() >= pairing["expires"]:
                     raise web.HTTPGone()
                 code = data.get("code")
                 if (not isinstance(code, str) or not code.isascii()
-                        or not secrets.compare_digest(hashlib.sha256(code.encode()).hexdigest(), pairing["digest"])):
+                        or not secrets.compare_digest(digest(code), pairing["digest"])):
                     raise web.HTTPUnauthorized()
                 salt = secrets.token_bytes(16)
                 verifier = await asyncio.to_thread(derive, password, salt)

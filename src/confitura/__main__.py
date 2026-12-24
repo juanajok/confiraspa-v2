@@ -2,11 +2,14 @@
 
 import argparse
 import json
+import os
+import sqlite3
+import subprocess
 import sys
 import time
 import uuid
 
-from . import formatting
+from . import account, formatting
 from .apply import ERRORS, RECOVERY
 from .client import call
 from .mounts import NAMES, ROLES, SHARED, annotate, assigned, plan
@@ -127,6 +130,35 @@ def mounts(options):
     return finish(answer, "Cambios aplicados.", {})
 
 
+def restore_access():
+    if os.geteuid():
+        raise PermissionError
+    if not (account.CONFIG / "managed").exists():
+        return warn("Confitura no está instalado en este equipo.")
+    print("Se quitará la contraseña del panel y tendrás que crear otra con un código nuevo.")
+    print("Tus archivos, los discos y el historial de trabajos no cambian.")
+    try:
+        if input("¿Continuar? [s/N] ").strip().lower() not in ("s", "si", "sí"):
+            print("No se ha cambiado nada.")
+            return 0
+    except EOFError:
+        return warn("\nNo se ha cambiado nada.")
+    try:
+        code = account.reset()
+    except BlockingIOError:
+        return warn("Hay un trabajo o una instalación en curso. No se ha cambiado nada.")
+    except (OSError, sqlite3.Error, subprocess.SubprocessError):
+        return warn("No se ha podido completar. Puedes repetir la orden sin riesgo. "
+                    "Si vuelve a fallar, revisa sudo journalctl -u confitura.service -n 50")
+    if not account.ready():
+        return warn("La cuenta se ha quitado, pero el panel no responde. "
+                    "Revisa sudo journalctl -u confitura.service -n 50 y repite esta orden.")
+    url = account.address()
+    print("Abre " + (url or "la dirección del panel") + " en el navegador, o recarga la página si ya la tenías abierta.")
+    print("Código válido 15 minutos: " + code)
+    return 0
+
+
 def main(arguments=None):
     parser = argparse.ArgumentParser(prog="confitura")
     commands = parser.add_subparsers(dest="command")
@@ -140,13 +172,15 @@ def main(arguments=None):
     command = commands.add_parser("formatear", help="borra un disco sin contenido reconocible y lo prepara",
                                   description="Sin disco muestra cuáles se pueden formatear.")
     command.add_argument("disco", nargs="?", metavar="IDENTIFICADOR", help="por ejemplo serial:1234")
+    commands.add_parser("restablecer", help="crea un código nuevo si has olvidado la contraseña o ha caducado",
+                        description="Quita la contraseña del panel y da un código para crear otra. No borra datos.")
     options = parser.parse_args(arguments)
     if options.command is None:
         print(json.dumps(snapshot(), indent=2))
         return 0
     try:
         return {"trabajos": lambda options: show_jobs(), "montajes": mounts,
-                "formatear": format_disk}[options.command](options)
+                "formatear": format_disk, "restablecer": lambda options: restore_access()}[options.command](options)
     except PermissionError:
         return warn("Hace falta permiso de administración. Usa sudo confitura " + options.command)
     except (OSError, ValueError, KeyError):

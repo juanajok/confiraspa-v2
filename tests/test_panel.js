@@ -60,7 +60,24 @@ async function test() {
   assert.equal(ui.codigo.required, true);
   ui.codigo.value = 'codigo';
   ui.clave.value = 'clave simulada';
-  for (const [status, message] of [[401, /no coincide/], [410, /caducado/], [429, /Espera un minuto/], [0, /no responde/]]) {
+  // Una errata al crear la contraseña se detecta antes de enviar nada.
+  assert.equal(ui.repeticion.hidden, false);
+  assert.equal(ui.repetir.required, true);
+  assert.equal(ui.olvido.hidden, true);
+  ui.repetir.value = 'clave simulad';
+  const quiet = calls.length;
+  ui.acceso.onsubmit({preventDefault() {}});
+  assert.equal(calls.length, quiet);
+  assert.match(ui.aviso.textContent, /no coinciden/);
+  assert.equal(focused, ui.repetir);
+  assert.equal(ui.clave.type, 'password');
+  ui.mostrar.onclick();
+  assert.equal(ui.clave.type + ui.repetir.type, 'texttext');
+  assert.match(ui.mostrar.textContent, /Ocultar/);
+  ui.mostrar.onclick();
+  assert.equal(ui.clave.type + ui.repetir.type, 'passwordpassword');
+  ui.repetir.value = 'clave simulada';
+  for (const [status, message] of [[401, /no coincide/], [410, /confitura restablecer/], [422, /fácil de adivinar/], [429, /Espera un minuto/], [0, /no responde/]]) {
     replies.push([status]);
     ui.acceso.onsubmit({preventDefault() {}});
     assert.equal(ui.entrar.textContent, 'Comprobando…');
@@ -74,10 +91,14 @@ async function test() {
   await tick();
   assert.match(ui.aviso.textContent, /ya está creada/);
   assert.equal(ui.alta.hidden, true);
+  assert.equal(ui.repeticion.hidden, true);
+  assert.equal(ui.repetir.required, false);
+  assert.equal(ui.olvido.hidden, false);
   replies.push([409]);
   ui.acceso.onsubmit({preventDefault() {}});
   await tick();
   assert.equal(ui.alta.hidden, false);
+  ui.repetir.value = ui.clave.value;
   calls.length = 1;
   replies.push([200, {}], [200, {
     hostname: 'pi.local', uptime_seconds: 90000,

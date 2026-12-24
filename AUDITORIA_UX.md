@@ -22,6 +22,15 @@ El primer bloque está corregido en la rama de trabajo: A1, A2, A5, A6, A7, M4, 
 - Intentos de acceso: 8 por minuto y dirección, 24 en total. Queda un riesgo: quien use tres o más direcciones de la red aún puede agotar el total. Ese límite se mantiene porque cada intento consume 128 MiB.
 - Comprobado con las pruebas de Python y JavaScript y en Chromium y Firefox, con lecturas simuladas. Falta una Raspberry física.
 
+El segundo bloque también está corregido: A3, A4, M3, I3 e I4.
+
+- A3: `sudo confitura restablecer` quita la cuenta y da un código nuevo sin tocar discos ni archivos. Sirve también si el código caduca. La pantalla de acceso lo explica en «¿Has olvidado la contraseña?».
+- A4: la contraseña se escribe dos veces, se puede mostrar y se rechazan las evidentes. La regla solo se aplica al crearla: las cuentas anteriores siguen entrando.
+- M3: el código se muestra en grupos de cuatro y se admite con mayúsculas, espacios o guiones.
+- I3: al terminar, el instalador anuncia el aviso del navegador y qué pulsar. Sigue pidiendo comparar la huella completa: comparar solo una parte daría menos garantías.
+- I4: sin IP privada, el instalador avisa de que aún no se puede abrir desde otro equipo y pide conectar la red y repetir. Termina sin error, porque el panel sí queda instalado.
+- Comprobado además en QEMU con `pi4-1`, sin discos adicionales: instalación, reinstalación, restablecimiento y segundo arranque. Con `pi5-2` pasó la instalación, pero el ensayo agotó sus 20 minutos antes del restablecimiento. Los nombres de los botones del aviso de certificado no se han cotejado con navegadores reales.
+
 ## Cómo se probó
 
 - Panel y API reales (`server.py`, `panel.js`) por HTTPS en loopback, con lecturas del equipo simuladas. Se usaron Chromium y Firefox.
