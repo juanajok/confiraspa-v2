@@ -17,7 +17,7 @@ jobs:
       - name: Preparar la API
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends python3-aiohttp openssl
+          sudo apt-get install -y --no-install-recommends python3-aiohttp python3-yaml jq openssl
       - name: Comprobar métricas y HTTPS en loopback
         run: PYTHONPATH=src /usr/bin/python3 -m unittest discover -s tests -v
       - name: Comprobar Horizonte
@@ -25,6 +25,8 @@ jobs:
           node --check web/demo.js
           node --check web/panel.js
           node tests/test_panel.js
+      - name: Comprobar el manifiesto y el catálogo de Forge
+        run: bash tests/test_forge_manifest.sh
       - name: Simular la instalación y validar la unidad
         run: |
           bash deploy/install.sh --dry-run

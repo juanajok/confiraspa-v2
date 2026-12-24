@@ -15,6 +15,8 @@ from pathlib import Path
 
 from aiohttp import web
 
+from . import catalog
+from .account import digest, weak
 from .client import SOCKET, call
 from .formatting import annotate_format, preview
 from .mounts import annotate, assigned, parse_roles, plan
@@ -106,13 +108,16 @@ def create_app(state, assets, pairing, executor=SOCKET):
         async with lock:
             if enrolling != (owner is None):
                 raise web.HTTPConflict()
+            # Solo al crearla: una cuenta anterior a esta regla debe poder entrar.
+            if enrolling and weak(password):
+                raise web.HTTPUnprocessableEntity()
             limit_attempts(request.remote)
             if enrolling:
                 if time.time() >= pairing["expires"]:
                     raise web.HTTPGone()
                 code = data.get("code")
                 if (not isinstance(code, str) or not code.isascii()
-                        or not secrets.compare_digest(hashlib.sha256(code.encode()).hexdigest(), pairing["digest"])):
+                        or not secrets.compare_digest(digest(code), pairing["digest"])):
                     raise web.HTTPUnauthorized()
                 salt = secrets.token_bytes(16)
                 verifier = await asyncio.to_thread(derive, password, salt)
@@ -172,6 +177,25 @@ def create_app(state, assets, pairing, executor=SOCKET):
         if not isinstance(data, dict) or set(data) != {"roles", "plan_id", "request_id"}:
             raise web.HTTPBadRequest()
         return await submit("storage.apply", data)
+
+    async def apps(request):
+        if not authenticated(request):
+            raise web.HTTPUnauthorized()
+        return web.json_response(await asyncio.to_thread(catalog.describe))
+
+    async def apps_plan(request):
+        if not authenticated(request):
+            raise web.HTTPUnauthorized()
+        try:
+            chosen, backup = catalog.parse(await request.json())
+        except (ValueError, LookupError, RecursionError):
+            raise web.HTTPBadRequest()
+
+        def preview_apps():
+            disks = inventory()
+            return catalog.plan(chosen, backup, disks, assigned(disks or []))
+
+        return web.json_response(await asyncio.to_thread(preview_apps))
 
     async def format_plan(request):
         if not authenticated(request):
@@ -255,6 +279,8 @@ def create_app(state, assets, pairing, executor=SOCKET):
     app.router.add_post("/api/v1/storage/apply", storage_apply)
     app.router.add_post("/api/v1/storage/format/plan", format_plan)
     app.router.add_post("/api/v1/storage/format", format_disk)
+    app.router.add_get("/api/v1/catalog", apps)
+    app.router.add_post("/api/v1/catalog/plan", apps_plan)
     app.router.add_get("/api/v1/jobs", jobs)
     app.router.add_get("/api/v1/jobs/{job:[0-9a-f]{16}}", jobs)
     return app

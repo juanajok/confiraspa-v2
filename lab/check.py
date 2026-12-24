@@ -408,6 +408,8 @@ call("/api/v1/storage/plan", {"roles": {}}, 401)
 call("/api/v1/jobs", expected=401)
 call("/api/v1/storage/apply", {"roles": {}}, 401)
 call("/api/v1/storage/format", {"disk": "x"}, 401)
+call("/api/v1/catalog", expected=401)
+call("/api/v1/catalog/plan", {"apps": [], "backup": False}, 401)
 if stage != "repeat":
     # El arranque de ensayo omite el disparo inicial de udev, que publica los UUID.
     subprocess.run(["udevadm", "trigger", "--subsystem-match=block", "--action=add"], check=True)
@@ -416,7 +418,7 @@ session = json.loads(call("/api/v1/auth/session"))
 password = Path("/lab/password")
 if stage == "setup":
     assert session["setup"]
-    code = re.search(r"minutos: ([a-f0-9]+)", Path("/run/install.log").read_text())[1]
+    code = re.search(r"minutos: ([a-f0-9-]+)", Path("/run/install.log").read_text())[1]
     password.write_text(secrets.token_hex(18))
     call("/api/v1/auth/setup", {"code": code, "password": password.read_text()})
     call("/api/v1/auth/setup", {"code": code, "password": password.read_text()}, 409)
@@ -468,6 +470,16 @@ if extra:
     assert volume["uuid"] in subprocess.check_output(["/usr/local/bin/confitura", "montajes"], text=True)
 else:
     print("LAB_APPLY skipped (no data disk)")
+offer = json.loads(call("/api/v1/catalog"))
+assert offer["apps"] and not any(app["installed"] for app in offer["apps"]), offer
+empty = json.loads(call("/api/v1/catalog/plan", {"apps": [], "backup": False}))
+assert empty == {"apps": [], "roles": [], "kept": [], "backup": None}, empty
+needed = json.loads(call("/api/v1/catalog/plan", {"apps": ["sonarr"], "backup": False}))
+assert [app["id"] for app in needed["apps"]] == ["transmission", "sonarr"], needed
+expected = "ready" if extra else "missing"
+assert [role["state"] for role in needed["roles"]] == [expected] * 2, needed
+assert "Transmission" in subprocess.check_output(["/usr/local/bin/confitura", "aplicaciones", "sonarr"], text=True)
+print("LAB_CATALOG", len(offer["apps"]), "apps")
 assert data["memory"]["total_bytes"] > 0 and data["root_disk"]["total_bytes"] > 0
 assert data["uptime_seconds"] >= 0
 assert data["model"].startswith("Raspberry Pi")
@@ -495,6 +507,20 @@ if stage == "setup" and "systemd.unit=confitura-lab.service" in Path("/proc/cmdl
         print("LAB_LINK skipped (dummy unavailable)")
 print("LAB_HARDWARE", data["model"], data["kernel"], data["temperature_c"])
 print("LAB_OK", stage, data["memory"]["total_bytes"] // 1024, "KiB")
+if stage == "repeat":
+    # Con la contraseña olvidada, root obtiene un código nuevo. La cuenta y las sesiones anteriores dejan de valer.
+    reset = ["/usr/local/bin/confitura", "restablecer"]
+    assert "No se ha cambiado nada" in subprocess.run(reset, input="n\n", capture_output=True, text=True).stdout
+    assert not json.loads(call("/api/v1/auth/session"))["setup"]
+    result = subprocess.run(reset, input="s\n", capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    call("/api/v1/system", expected=401)
+    assert json.loads(call("/api/v1/auth/session"))["setup"]
+    code = re.search(r"minutos: ([a-f0-9-]+)", result.stdout)[1]
+    call("/api/v1/auth/login", {"password": password.read_text()}, 409)
+    password.write_text(secrets.token_hex(18))
+    call("/api/v1/auth/setup", {"code": code, "password": password.read_text()})
+    print("LAB_RESET")
 call("/api/v1/auth/logout", {})
 call("/api/v1/system", expected=401)
 call("/api/v1/storage", expected=401)

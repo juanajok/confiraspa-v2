@@ -60,7 +60,24 @@ async function test() {
   assert.equal(ui.codigo.required, true);
   ui.codigo.value = 'codigo';
   ui.clave.value = 'clave simulada';
-  for (const [status, message] of [[401, /no coincide/], [410, /caducado/], [429, /Espera un minuto/], [0, /no responde/]]) {
+  // Una errata al crear la contraseña se detecta antes de enviar nada.
+  assert.equal(ui.repeticion.hidden, false);
+  assert.equal(ui.repetir.required, true);
+  assert.equal(ui.olvido.hidden, true);
+  ui.repetir.value = 'clave simulad';
+  const quiet = calls.length;
+  ui.acceso.onsubmit({preventDefault() {}});
+  assert.equal(calls.length, quiet);
+  assert.match(ui.aviso.textContent, /no coinciden/);
+  assert.equal(focused, ui.repetir);
+  assert.equal(ui.clave.type, 'password');
+  ui.mostrar.onclick();
+  assert.equal(ui.clave.type + ui.repetir.type, 'texttext');
+  assert.match(ui.mostrar.textContent, /Ocultar/);
+  ui.mostrar.onclick();
+  assert.equal(ui.clave.type + ui.repetir.type, 'passwordpassword');
+  ui.repetir.value = 'clave simulada';
+  for (const [status, message] of [[401, /no coincide/], [410, /confitura restablecer/], [422, /fácil de adivinar/], [429, /Espera un minuto/], [0, /no responde/]]) {
     replies.push([status]);
     ui.acceso.onsubmit({preventDefault() {}});
     assert.equal(ui.entrar.textContent, 'Comprobando…');
@@ -74,10 +91,14 @@ async function test() {
   await tick();
   assert.match(ui.aviso.textContent, /ya está creada/);
   assert.equal(ui.alta.hidden, true);
+  assert.equal(ui.repeticion.hidden, true);
+  assert.equal(ui.repetir.required, false);
+  assert.equal(ui.olvido.hidden, false);
   replies.push([409]);
   ui.acceso.onsubmit({preventDefault() {}});
   await tick();
   assert.equal(ui.alta.hidden, false);
+  ui.repetir.value = ui.clave.value;
   calls.length = 1;
   replies.push([200, {}], [200, {
     hostname: 'pi.local', uptime_seconds: 90000,
@@ -369,6 +390,55 @@ async function test() {
   sample.services['smbd.service'] = 'active';
   await send();
   assert.equal(alarms(), '');
+  // Catálogo: el perfil rellena la selección, ajustarla lo desmarca y vaciarla la deja vacía.
+  const catalogReply = {categories: ['Archivos', 'Descargas'],
+    apps: [{id: 'samba', name: 'Samba', category: 'Archivos', summary: 'Carpetas', installed: true},
+      {id: 'sonarr', name: 'Sonarr', category: 'Descargas', summary: 'Series', installed: false}],
+    profiles: [{id: 'solo', name: 'Solo Confitura', summary: 'Nada.', apps: [], backup: false},
+      {id: 'nas', name: 'NAS', summary: 'Casa.', apps: ['samba'], backup: true}]};
+  const boxes = parent => parent.children.map(label => label.children[0]);
+  const openCatalog = async () => {
+    replies.push([200, catalogReply]);
+    await ui.consultarCatalogo.onclick();
+  };
+  const reviewApps = async (status, result) => {
+    replies.push([status, {apps: [], roles: [], kept: [], backup: null, ...result}]);
+    await ui.catalogo.onsubmit({preventDefault() {}});
+    return JSON.parse(calls.at(-1).options.body);
+  };
+  await openCatalog();
+  assert.equal(ui.catalogo.hidden, false);
+  const [solo, nas] = boxes(ui.perfiles);
+  const [samba] = boxes(ui.listaApps.children[1]);
+  const [sonarr] = boxes(ui.listaApps.children[3]);
+  const [copy] = boxes(ui.listaApps.children[5]);
+  assert.equal(solo.checked, true);
+  assert.deepEqual(await reviewApps(200), {apps: [], backup: false});
+  assert.match(ui.resumenApps.textContent, /Solo Confitura/);
+  assert.equal(ui.planApps.hidden, true);
+  nas.onchange();
+  assert.ok(samba.checked && copy.checked && nas.checked && !solo.checked && !sonarr.checked);
+  assert.equal(ui.resumenApps.textContent, '');
+  samba.checked = copy.checked = false;
+  sonarr.checked = true;
+  sonarr.onchange();
+  assert.ok(!nas.checked && !solo.checked);
+  const app = {installed: false, required_by: [], source: 'X', port: 1, note: null, roles: [], credentials: [], data: []};
+  assert.deepEqual(await reviewApps(200, {
+    apps: [{...app, id: 'transmission', name: 'Transmission', required_by: ['Sonarr'], credentials: ['Contraseña']},
+      {...app, id: 'sonarr', name: 'Sonarr'}],
+    roles: [{name: 'Descargas', path: '/media/Descargas', needed_by: ['Sonarr'], state: 'missing'}], kept: ['Samba']
+  }), {apps: ['sonarr'], backup: false});
+  assert.match(ui.resumenApps.textContent, /No se ha cambiado nada[^]*Se añade Transmission porque hace falta para Sonarr[^]*conservan sin cambios: Samba/);
+  assert.equal(ui.planApps.childElementCount, 3);
+  assert.equal(ui.planApps.children[0].children[1].children[0].className, 'warn');
+  await reviewApps(500);
+  assert.match(ui.avisoApps.textContent, /no ha podido consultar las aplicaciones/);
+  assert.equal(ui.planApps.hidden, true);
+  // Volver a consultar conserva la selección.
+  await openCatalog();
+  assert.equal(ui.avisoApps.textContent, '');
+  assert.equal(boxes(ui.listaApps.children[3])[0].checked, true);
   // Una lectura automática lenta no bloquea los botones; salir la interrumpe.
   replies.push([200, {}, true], [0]);
   poll();
@@ -405,6 +475,8 @@ async function test() {
   assert.equal(ui.historial.childElementCount, 0);
   assert.equal(ui.discos.childElementCount, 0);
   assert.equal(ui.funciones.hidden, true);
+  assert.equal(ui.catalogo.hidden, true);
+  assert.equal(ui.listaApps.childElementCount, 0);
   assert.equal(ui.trabajo.textContent, '');
   assert.equal(ui.library.childElementCount, 0);
   assert.equal(ui.interfaces.childElementCount, 0);

@@ -4,7 +4,7 @@
 
 ## Flujo de instalación
 
-1. El usuario elige un perfil («NAS familiar», «Multimedia», «Descargas» o «Todo»), revisa las aplicaciones, los roles de disco y los ajustes propuestos, y descarga `confiraspa.yaml`. El asistente puede reutilizar la maqueta V3 como página estática y generar el archivo íntegramente en el navegador.
+1. El usuario elige un perfil («Solo Confitura», «NAS familiar», «Multimedia», «Descargas» o «Todo»), revisa las aplicaciones, los roles de disco y los ajustes propuestos, y descarga `confiraspa.yaml`. El asistente puede reutilizar la maqueta V3 como página estática y generar el archivo íntegramente en el navegador.
 2. En el PC, Raspberry Pi Imager graba una imagen oficial compatible. Forge recibe la partición de arranque ya montada y prepara el primer arranque con el manifiesto y la referencia fija a una release.
 3. En la Pi, cloud-init pone en marcha un servicio supervisado por systemd. El servicio descarga y verifica la release, ejecuta `install.sh --manifest` y muestra el estado del arranque en la LAN.
 4. El propietario se empareja en la web, crea la cuenta de administración, confirma los discos y aporta las credenciales de los servicios. La web y la CLI solicitan las mismas operaciones al executor.
@@ -42,7 +42,7 @@ backup:
 | `profile` | ID obligatorio de un catálogo incluido en la release: `nas_familiar`, `multimedia`, `descargas` o `todo`. El catálogo entrega los valores omitidos. |
 | `system` | `hostname` es una etiqueta DNS ASCII de 1–63 caracteres, en minúsculas, con guiones solo en el interior. `timezone` es un identificador de la base IANA instalada. v1 no incluye `ssh_port`: con un único valor operativo (`22`) no aporta nada, y `schema_version` permite añadirlo cuando tenga semántica propia. Una clave `ssh_port` se rechaza como desconocida. |
 | `storage.roles` | Lista sin duplicados de `library`, `downloads` y `backup`. Las rutas se derivan de una tabla fija: `/media/Biblioteca`, `/media/Descargas` y `/media/Backup`. |
-| `apps.enabled` | Lista sin duplicados de IDs exactos del catálogo. Cada entrada declara sus requisitos de disco o credenciales. Una selección explícita sustituye la lista del perfil. `[]` deja la lista vacía. |
+| `apps.enabled` | Lista sin duplicados de IDs exactos del catálogo. Cada entrada declara sus requisitos de disco, credenciales y otras apps. Si falta una app requerida se rechaza. `arr_suite` es un alias de `prowlarr`, `radarr` y `lidarr`, y se guarda expandido. Una selección explícita sustituye la lista del perfil. `[]` deja la lista vacía. |
 | `backup` | Opcional. Admite una expresión cron de cinco campos numéricos con listas, rangos, pasos y asteriscos dentro de los rangos de cron, retención entera de 1 a 365 y un único destino `{type: local, role: backup}`. Un destino exige que exista ese rol. La ausencia de `backup` deshabilita la programación, salvo que el perfil la declare. `backup: {destinations: []}` la deshabilita expresamente. |
 
 Los perfiles se resuelven desde la release, con precedencia **campo explícito → perfil → valor común**. Las listas se sustituyen completas. El documento normalizado materializa los valores resultantes y conserva el ID del perfil para la interfaz. Una actualización del catálogo no cambia por sí sola una configuración ya instalada. El instalador comprueba que todos los roles requeridos por los servicios seleccionados estén declarados, aunque sigan pendientes de vincular.
@@ -101,7 +101,7 @@ Los cambios de sistema pasan por `execute_cmd`, con `validate_var` antes de usar
 ### Implementación de F0
 
 - `forge/compile_manifest.py`: el loader restringido, la validación v1 y la resolución de perfiles, sin efectos en el host. Escribe en un directorio privado `normalized.json`, `fingerprint` (sha256 del documento normalizado canónico), `env`, `plan.json` y `projections/`.
-- `forge/catalog.json`: perfiles, apps con sus roles y credenciales requeridos, roles con rutas fijas y directorios derivados.
+- `forge/catalog.json`: perfiles, apps con sus requisitos, roles con rutas fijas y directorios derivados. Lo comparte el [panel de Confitura](docs/arquitectura.md#catálogo-de-aplicaciones). La versión 2 separa `arr_suite`, así que cambia la huella de los manifiestos que lo usan y de los perfiles `descargas` y `todo`.
 - `lib/forge.sh`: compila una copia del manifiesto, comprueba si se puede aplicar, publica de forma atómica, aplica y verifica hostname y zona horaria, y escribe el marcador en `/var/lib/confiraspa/forge/state.json`.
 - `install.sh --manifest`: no carga `.env`, aplica la base y termina sin ejecutar etapas. En un equipo con marcador, el pipeline completo sin `--only` aborta.
 - `tests/test_forge_manifest.sh`: cubre el compilador y el flujo completo sobre un árbol temporal, con `hostnamectl`/`timedatectl` falsos.

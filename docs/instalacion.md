@@ -24,10 +24,22 @@ El script no ejecuta las etapas de Confiraspa ni modifica el cortafuegos.
 
 ## Primer acceso
 
-1. Desde la misma red abre la URL que aparece por SSH. En equipos con varias interfaces comprueba que la IP elegida sea la de la red doméstica. Si aparece 127.0.0.1, comprueba la conexión de la Pi y repite el instalador cuando disponga de IP privada.
-2. El certificado es autofirmado. Inspecciona sus detalles en el navegador y coteja la huella SHA-256 completa con la terminal antes de aceptar la excepción. Si no coincide, no introduzcas datos.
-3. Introduce el código temporal y elige una contraseña de 12 a 256 caracteres. Si el código caduca antes del alta, repite el instalador. Cada ejecución invalida el código anterior. La cuenta existente no se sustituye. Guarda la contraseña, ya que todavía no existe un flujo de recuperación.
+1. Desde la misma red abre la URL que aparece por SSH. En equipos con varias interfaces comprueba que la IP elegida sea la de la red doméstica. Si el instalador avisa de que la Pi no tiene una dirección de tu red, conecta el cable o el wifi y repítelo: el certificado debe incluir esa dirección.
+2. El navegador avisará de que la conexión no es privada, porque el certificado lo ha creado la propia Pi. La terminal indica qué pulsar en cada navegador. Inspecciona sus detalles en el navegador y coteja la huella SHA-256 completa con la terminal antes de aceptar la excepción. Si no coincide, no introduzcas datos.
+3. Introduce el código temporal, con o sin guiones, y elige una contraseña de 12 a 256 caracteres. Se rechazan las evidentes, como repeticiones, secuencias o «contraseña» con un número. Escríbela dos veces; «Mostrar contraseña» permite revisarla. Si el código caduca antes del alta, [pide otro](#recuperar-el-acceso). Cada código invalida el anterior. Repetir el instalador no sustituye la cuenta existente.
 4. Comprueba el nombre del equipo, el tiempo encendido, la memoria y el disco. Espera una segunda lectura para ver el tráfico y revisa las [franjas del sol](arquitectura.md#el-sol-de-horizonte). Prueba «Salir» y vuelve a entrar. Las sesiones duran hasta 12 horas y se pierden al reiniciar el servicio.
+
+## Recuperar el acceso
+
+Si has olvidado la contraseña o el código ha caducado, entra por SSH y ejecuta
+
+```bash
+sudo confitura restablecer
+```
+
+Pide confirmación, quita la cuenta del panel, cierra las sesiones abiertas y muestra un código nuevo, válido 15 minutos. Con él se crea otra contraseña en el navegador. No cambia archivos, discos, montajes ni el historial de trabajos. Si hay un trabajo o una instalación en curso, no hace nada. Se puede repetir.
+
+Quien tenga `sudo` en la Raspberry puede usar esta orden. No hay recuperación desde el navegador para que nadie pueda pedirla desde la red.
 
 ## Asignar los discos
 
@@ -84,6 +96,22 @@ sudo wipefs --all /dev/sdX?* /dev/sdX
 ```
 
 Si el formateo se interrumpe, el disco queda a medias y el panel ofrece repetirlo.
+
+## Elegir aplicaciones
+
+Es una vista previa. Confitura todavía no instala aplicaciones ni guarda la selección.
+
+1. En «Aplicaciones», pulsa «Ver aplicaciones» y elige un perfil. Puedes ajustarlo o dejarlo vacío.
+2. Pulsa «Ver qué hace falta». Verás qué se instalaría, qué se añade porque otra aplicación lo necesita, qué discos faltan por asignar y qué datos se conservan al desinstalar.
+
+Quitar la marca de una aplicación ya instalada no la desinstala.
+
+Por SSH, sin argumentos muestra el catálogo y los perfiles
+
+```bash
+confitura aplicaciones
+confitura aplicaciones sonarr samba --copias
+```
 
 ## Mantenimiento y límites
 

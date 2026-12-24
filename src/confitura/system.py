@@ -194,6 +194,14 @@ UNITS = ("confitura.service", "ssh.service", "smbd.service", "plexmediaserver.se
          "radarr.service", "apt-daily.timer", "apt-daily-upgrade.timer")
 
 
+def unit_installed(root, name):
+    return any((root / directory / name).is_file()
+               for directory in ("etc/systemd/system", "run/systemd/system",
+                                 "usr/local/lib/systemd/system", "usr/lib/systemd/system",
+                                 # aMule 2.3.3 solo trae script SysV: systemd genera aquí su unidad.
+                                 "run/systemd/generator.late"))
+
+
 def _services(root):
     stopped = set((_text(root / "var/lib/confitura/stopped-services") or "").splitlines())
     # Una sola consulta al gestor evita cargar cada unidad ausente por D-Bus.
@@ -212,11 +220,7 @@ def _services(root):
         unit = loaded.get(name)
         if unit is None:
             # Una unidad instalada e inactiva puede haberse descargado de memoria.
-            if not any((root / directory / name).is_file()
-                       for directory in ("etc/systemd/system", "run/systemd/system",
-                                         "usr/local/lib/systemd/system", "usr/lib/systemd/system",
-                                         # aMule 2.3.3 solo trae script SysV: systemd genera aquí su unidad.
-                                         "run/systemd/generator.late")):
+            if not unit_installed(root, name):
                 continue
             active = "inactive"
         elif unit.get("active") == "failed":

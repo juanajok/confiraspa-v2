@@ -2,11 +2,14 @@
 
 import argparse
 import json
+import os
+import sqlite3
+import subprocess
 import sys
 import time
 import uuid
 
-from . import formatting
+from . import account, catalog, formatting
 from .apply import ERRORS, RECOVERY
 from .client import call
 from .mounts import NAMES, ROLES, SHARED, annotate, assigned, plan
@@ -15,6 +18,8 @@ from .system import snapshot
 
 STATES = {"running": "En marcha", "succeeded": "Terminado", "failed": "Fallido"}
 OPTIONS = {"biblioteca": "library", "descargas": "downloads", "copias": "backup"}
+ROLE_STATES = {"ready": "asignado", "missing": "sin asignar", "disconnected": "no conectado",
+               "unknown": "sin datos"}
 DOWN = "El ejecutor no responde. Revisa sudo journalctl -u confitura-executor.service -n 50"
 
 
@@ -95,6 +100,33 @@ def format_disk(options):
     return finish(answer, "Disco formateado. Asígnalo con sudo confitura montajes", formatting.ERRORS)
 
 
+def applications(options):
+    """Solo lee: no hace falta permiso de administración."""
+    if not options.apps and not options.copias:
+        for app in catalog.describe()["apps"]:
+            print(f"{app['id']:<13}{app['name']}: {app['summary']}" + (" (instalada)" if app["installed"] else ""))
+        print("\nPerfiles:")
+        for profile in catalog.describe()["profiles"]:
+            print(f"  {profile['name']}: {' '.join(profile['apps']) or 'ninguna'}"
+                  + (" --copias" if profile["backup"] else ""))
+        return 0
+    disks = inventory()
+    result = catalog.plan(list(dict.fromkeys(options.apps)), options.copias, disks, assigned(disks or []))
+    print("Vista previa. Confitura todavía no instala aplicaciones.")
+    for app in result["apps"]:
+        print(f"{app['name']}: " + ("ya está instalada" if app["installed"] else f"se instalaría desde {app['source']}")
+              + (f". Hace falta para {', '.join(app['required_by'])}" if app["required_by"] else ""))
+        if app["credentials"]:
+            print("  Pedirá: " + ", ".join(app["credentials"]))
+    for role in result["roles"]:
+        print(f"Disco para {role['name']}: {ROLE_STATES[role['state']]}")
+    if result["backup"]:
+        print("Copia local: diaria. Todavía no se programa desde Confitura.")
+    if result["kept"]:
+        print("Se conservan sin cambios: " + ", ".join(result["kept"]))
+    return 0
+
+
 def mounts(options):
     call("job.list")  # Comprueba el permiso antes de preguntar nada.
     disks = inventory()
@@ -127,6 +159,35 @@ def mounts(options):
     return finish(answer, "Cambios aplicados.", {})
 
 
+def restore_access():
+    if os.geteuid():
+        raise PermissionError
+    if not (account.CONFIG / "managed").exists():
+        return warn("Confitura no está instalado en este equipo.")
+    print("Se quitará la contraseña del panel y tendrás que crear otra con un código nuevo.")
+    print("Tus archivos, los discos y el historial de trabajos no cambian.")
+    try:
+        if input("¿Continuar? [s/N] ").strip().lower() not in ("s", "si", "sí"):
+            print("No se ha cambiado nada.")
+            return 0
+    except EOFError:
+        return warn("\nNo se ha cambiado nada.")
+    try:
+        code = account.reset()
+    except BlockingIOError:
+        return warn("Hay un trabajo o una instalación en curso. No se ha cambiado nada.")
+    except (OSError, sqlite3.Error, subprocess.SubprocessError):
+        return warn("No se ha podido completar. Puedes repetir la orden sin riesgo. "
+                    "Si vuelve a fallar, revisa sudo journalctl -u confitura.service -n 50")
+    if not account.ready():
+        return warn("La cuenta se ha quitado, pero el panel no responde. "
+                    "Revisa sudo journalctl -u confitura.service -n 50 y repite esta orden.")
+    url = account.address()
+    print("Abre " + (url or "la dirección del panel") + " en el navegador, o recarga la página si ya la tenías abierta.")
+    print("Código válido 15 minutos: " + code)
+    return 0
+
+
 def main(arguments=None):
     parser = argparse.ArgumentParser(prog="confitura")
     commands = parser.add_subparsers(dest="command")
@@ -140,13 +201,22 @@ def main(arguments=None):
     command = commands.add_parser("formatear", help="borra un disco sin contenido reconocible y lo prepara",
                                   description="Sin disco muestra cuáles se pueden formatear.")
     command.add_argument("disco", nargs="?", metavar="IDENTIFICADOR", help="por ejemplo serial:1234")
+    commands.add_parser("restablecer", help="crea un código nuevo si has olvidado la contraseña o ha caducado",
+                        description="Quita la contraseña del panel y da un código para crear otra. No borra datos.")
+    command = commands.add_parser("aplicaciones", help="muestra el catálogo o qué haría falta para instalar",
+                                  description="Sin aplicaciones muestra el catálogo. No instala nada.")
+    command.add_argument("apps", nargs="*", metavar="APLICACIÓN", help="por ejemplo sonarr")
+    command.add_argument("--copias", action="store_true", help="incluye la copia local diaria")
     options = parser.parse_args(arguments)
+    if options.command == "aplicaciones" and not set(options.apps) <= set(catalog.APPS):
+        parser.error("aplicación desconocida. Consulta confitura aplicaciones")
     if options.command is None:
         print(json.dumps(snapshot(), indent=2))
         return 0
     try:
         return {"trabajos": lambda options: show_jobs(), "montajes": mounts,
-                "formatear": format_disk}[options.command](options)
+                "formatear": format_disk, "aplicaciones": applications,
+                "restablecer": lambda options: restore_access()}[options.command](options)
     except PermissionError:
         return warn("Hace falta permiso de administración. Usa sudo confitura " + options.command)
     except (OSError, ValueError, KeyError):

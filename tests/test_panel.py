@@ -71,11 +71,16 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.post("../storage/apply", roles={})).status, 401)
         self.assertEqual((await self.post("../storage/format/plan", disk="x")).status, 401)
         self.assertEqual((await self.post("../storage/format", disk="x")).status, 401)
+        self.assertEqual((await self.get("/api/v1/catalog")).status, 401)
+        self.assertEqual((await self.post("../catalog/plan", apps=[], backup=False)).status, 401)
         self.assertEqual((await self.get("/api/v1/jobs")).status, 401)
         self.assertEqual((await self.get("/api/v1/jobs/" + "0" * 16)).status, 401)
         args = dict(code=self.code, password=self.password)
         self.assertEqual((await self.post("setup", origin="https://otro.local", **args)).status, 403)
         self.assertEqual((await self.post("setup", code="x", password=self.password)).status, 401)
+        # Una contraseña evidente se rechaza al crearla, sin gastar intentos.
+        for _ in range(9):
+            self.assertEqual((await self.post("setup", code=self.code, password=" " * 12)).status, 422)
         self.pair["expires"] = 0
         self.assertEqual((await self.post("setup", **args)).status, 410)
         for _ in range(6):
@@ -146,6 +151,18 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         # El límite total acota el coste aunque cambie la dirección.
         self.assertEqual(await attempt("127.0.0.3", self.password), 429)
 
+    async def test_catalog(self):
+        await self.post("setup", code=self.code, password=self.password)
+        data = await (await self.get("/api/v1/catalog")).json()
+        self.assertIn("samba", [app["id"] for app in data["apps"]])
+        for bad in ({}, {"apps": []}, {"apps": ["otra"], "backup": False}, {"apps": [], "backup": 0}):
+            self.assertEqual((await self.post("../catalog/plan", **bad)).status, 400)
+        with patch("confitura.server.inventory", lambda: None):
+            answer = await self.post("../catalog/plan", apps=["sonarr"], backup=False)
+        result = await answer.json()
+        self.assertEqual([app["id"] for app in result["apps"]], ["transmission", "sonarr"])
+        self.assertEqual({role["state"] for role in result["roles"]}, {"unknown"})
+
     async def test_format(self):
         await self.post("setup", code=self.code, password=self.password)
         for bad in ({}, {"disk": 1}, {"disk": "x", "y": 1}):
@@ -179,7 +196,9 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.post("../storage/format", **body, password=self.password)).status, 429)
 
     async def test_lifecycle(self):
-        args = dict(code=self.code, password=self.password)
+        # El código vale tal como lo muestra la terminal, aunque se copie con mayúsculas y espacios.
+        args = dict(code=" " + "-".join(self.code[i:i + 4] for i in range(0, 16, 4)).upper() + " ",
+                    password=self.password)
         results = await asyncio.gather(self.post("setup", **args), self.post("setup", **args))
         self.assertEqual(sorted(r.status for r in results), [200, 409])
         cookie = next(r for r in results if r.status == 200).cookies[COOKIE]
