@@ -33,12 +33,16 @@ function showForm(first) {
   ui.estado.hidden = ui.salir.hidden = ui.acciones.hidden = true;
   ui.acceso.hidden = false;
   ui.alta.hidden = !first;
-  ui.codigo.required = first;
+  ui.repeticion.hidden = !first;
+  ui.olvido.hidden = first;
+  ui.codigo.required = ui.repetir.required = first;
+  ui.repetir.value = '';
+  reveal(false);
   ui.clave.autocomplete = first ? 'new-password' : 'current-password';
   ui.parte.textContent = 'Horizonte · Panel local';
   ui.titulo.textContent = first ? 'Empareja tu Raspberry Pi' : 'Inicia sesión';
   ui.detalle.textContent = first
-    ? 'El código caduca en 15 minutos. Elige una contraseña de al menos 12 caracteres.'
+    ? 'El código caduca en 15 minutos. Elige una contraseña de al menos 12 caracteres; varias palabras juntas son fáciles de recordar.'
     : 'Usa la contraseña de administración de Confitura.';
   enterLabel();
   forget();
@@ -62,6 +66,11 @@ function showForm(first) {
   for (const id of ['historial', 'interfaces', 'servicios', 'temporizadores']) ui[id].replaceChildren();
   for (const id of [...fields, 'calor', 'tension', 'limite', 'espacio', 'memoria']) ui[id].textContent = '';
   showAlarms([]);
+}
+
+function reveal(shown) {
+  ui.clave.type = ui.repetir.type = shown ? 'text' : 'password';
+  ui.mostrar.textContent = shown ? 'Ocultar contraseña' : 'Mostrar contraseña';
 }
 
 function enterLabel() {
@@ -726,9 +735,10 @@ function explain(kind, status) {
   if (kind === 'salir') return 'No se ha podido cerrar la sesión. Puede que siga abierta: vuelve a intentarlo.';
   if (kind === 'entrar') {
     if (status === 401) {
-      return setup ? 'El código no coincide. Revísalo: son 16 caracteres, con números y letras minúsculas.' : 'Contraseña incorrecta.';
+      return setup ? 'El código no coincide. Revísalo y usa el último que haya mostrado la terminal.' : 'Contraseña incorrecta.';
     }
-    if (status === 410) return 'El código ha caducado. Vuelve a ejecutar el instalador por SSH para obtener otro.';
+    if (status === 410) return 'El código ha caducado. Para obtener otro, ejecuta por SSH: sudo confitura restablecer';
+    if (status === 422) return 'Esa contraseña es demasiado fácil de adivinar. Prueba con varias palabras que no tengan relación entre sí.';
     if (status === 429) return 'Demasiados intentos. Espera un minuto y vuelve a probar.';
     return status ? 'La Raspberry ha respondido con un error. Vuelve a intentarlo.'
       : 'La Raspberry no responde. Comprueba que está encendida y vuelve a intentarlo.';
@@ -827,11 +837,17 @@ async function run(action, kind) {
 
 ui.acceso.onsubmit = event => {
   event.preventDefault();
+  if (setup && ui.clave.value !== ui.repetir.value) {
+    notice('Las dos contraseñas no coinciden. Pulsa «Mostrar contraseña» para revisarlas.');
+    ui.repetir.focus();
+    return;
+  }
   run(async () => {
     const body = {password: ui.clave.value};
-    if (setup) body.code = ui.codigo.value.trim();
+    if (setup) body.code = ui.codigo.value;
     await api(setup ? 'auth/setup' : 'auth/login', body);
     ui.acceso.reset();
+    reveal(false);
     // La sesión ya está abierta: un fallo a partir de aquí es de lectura.
     ui.acceso.hidden = true;
     ui.titulo.textContent = 'Conectando…';
@@ -840,6 +856,7 @@ ui.acceso.onsubmit = event => {
     await refresh();
   }, 'entrar');
 };
+ui.mostrar.onclick = () => reveal(ui.clave.type === 'password');
 ui.consultarDiscos.onclick = () => run(readDisks, 'discos');
 ui.funciones.onsubmit = event => {
   event.preventDefault();

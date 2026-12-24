@@ -7,7 +7,7 @@ dest=/opt/confitura
 config=/etc/confitura
 units=/etc/systemd/system
 command=/usr/local/bin/confitura
-modules=(src/confitura/{__init__,__main__,apply,catalog,client,executor,formatting,jobs,mounts,server,storage,system}.py)
+modules=(src/confitura/{__init__,__main__,account,apply,catalog,client,executor,formatting,jobs,mounts,server,storage,system}.py)
 services=(deploy/confitura.service deploy/confitura-executor.{service,socket} deploy/confitura-format.service)
 files=("${modules[@]}" web/{panel.html,horizonte.css,panel.css,panel.js} "${services[@]}" deploy/confitura forge/catalog.json)
 for file in "${files[@]}"; do
@@ -83,14 +83,7 @@ if ! openssl x509 -in "$config/cert.pem" -checkend 604800 -noout >/dev/null 2>&1
         -addext "subjectAltName=$san" -out "$config/cert.pem"
     printf '%s\n' "$san" > "$config/san"
 fi
-code=$(python3 -I - "$config/pair.json" <<'PY'
-import hashlib, json, secrets, sys, time
-code = secrets.token_hex(8)
-with open(sys.argv[1], 'w') as stream:
-    json.dump(dict(expires=time.time()+900, digest=hashlib.sha256(code.encode()).hexdigest()), stream)
-print(code)
-PY
-)
+code=$(cd "$dest" && python3 -BsE -m confitura.account "$config/pair.json")
 systemctl daemon-reload
 systemctl enable confitura.service confitura-executor.service confitura-executor.socket
 # systemd no reinicia un socket mientras su servicio lo usa. El bloqueo garantiza
@@ -105,11 +98,41 @@ if ! status=$(curl --noproxy '*' -fs --retry 60 --retry-connrefused --retry-dela
     printf 'El panel no respondió por HTTPS. Revisa sudo journalctl -u confitura.service -n 50\n' >&2
     exit 1
 fi
-printf 'Panel disponible en https://%s:8443/\n' "${ip:-127.0.0.1}"
-openssl x509 -in "$config/cert.pem" -noout -fingerprint -sha256
 setup=$(python3 -I -c 'import json,sys; print(json.load(sys.stdin)["setup"])' <<<"$status")
-if [[ $setup == True ]]; then
-    printf 'Código de alta válido 15 minutos: %s\n' "$code"
+if [[ -n $ip ]]; then
+    printf '\nConfitura está listo. Desde otro equipo de tu red abre\n\n    https://%s:8443/\n\n' "$ip"
+    cat <<'AYUDA'
+El navegador avisará de que la conexión no es privada. Es lo esperado: el
+certificado lo ha creado esta Raspberry y el navegador aún no lo conoce.
+
+  1. Antes de aceptar, abre los detalles del certificado desde el propio aviso
+     o desde el icono junto a la dirección.
+  2. Compara su huella SHA-256 con la de abajo. Da igual si aparece en
+     minúsculas o sin los dos puntos. Si no coincide, cierra la página.
+  3. Si coincide, continúa:
+       Chrome o Edge   Configuración avanzada > Acceder a la dirección
+       Firefox         Avanzado > Aceptar el riesgo y continuar
+       Safari          Mostrar detalles > Visitar este sitio web
+
+AYUDA
 else
-    printf 'Se conserva la cuenta existente. Vuelve a iniciar sesión.\n'
+    # No es un fallo de instalación: el panel responde, pero solo dentro de la Raspberry.
+    cat >&2 <<'AYUDA'
+
+ATENCIÓN: Confitura está instalado, pero todavía no puedes abrirlo desde otro equipo.
+La Raspberry no tiene una dirección de tu red. Conecta el cable o el wifi y repite
+
+    sudo bash deploy/install.sh
+
+Mientras tanto solo se puede abrir en la propia Raspberry: https://127.0.0.1:8443/
+
+AYUDA
+fi
+openssl x509 -in "$config/cert.pem" -noout -fingerprint -sha256
+if [[ $setup == True ]]; then
+    printf '\nCódigo de alta válido 15 minutos: %s\n' "$code"
+    printf 'Si caduca, pide otro con: sudo confitura restablecer\n'
+else
+    printf '\nSe conserva la cuenta existente. Vuelve a iniciar sesión.\n'
+    printf 'Si has olvidado la contraseña: sudo confitura restablecer\n'
 fi

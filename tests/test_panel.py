@@ -78,6 +78,9 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         args = dict(code=self.code, password=self.password)
         self.assertEqual((await self.post("setup", origin="https://otro.local", **args)).status, 403)
         self.assertEqual((await self.post("setup", code="x", password=self.password)).status, 401)
+        # Una contraseña evidente se rechaza al crearla, sin gastar intentos.
+        for _ in range(9):
+            self.assertEqual((await self.post("setup", code=self.code, password=" " * 12)).status, 422)
         self.pair["expires"] = 0
         self.assertEqual((await self.post("setup", **args)).status, 410)
         for _ in range(6):
@@ -193,7 +196,9 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.post("../storage/format", **body, password=self.password)).status, 429)
 
     async def test_lifecycle(self):
-        args = dict(code=self.code, password=self.password)
+        # El código vale tal como lo muestra la terminal, aunque se copie con mayúsculas y espacios.
+        args = dict(code=" " + "-".join(self.code[i:i + 4] for i in range(0, 16, 4)).upper() + " ",
+                    password=self.password)
         results = await asyncio.gather(self.post("setup", **args), self.post("setup", **args))
         self.assertEqual(sorted(r.status for r in results), [200, 409])
         cookie = next(r for r in results if r.status == 200).cookies[COOKIE]
