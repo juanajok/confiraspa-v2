@@ -7,9 +7,9 @@ dest=/opt/confitura
 config=/etc/confitura
 units=/etc/systemd/system
 command=/usr/local/bin/confitura
-modules=(src/confitura/{__init__,__main__,account,apply,client,executor,formatting,jobs,mounts,server,storage,system}.py)
+modules=(src/confitura/{__init__,__main__,account,apply,catalog,client,executor,formatting,jobs,mounts,server,storage,system}.py)
 services=(deploy/confitura.service deploy/confitura-executor.{service,socket} deploy/confitura-format.service)
-files=("${modules[@]}" web/{panel.html,horizonte.css,panel.css,panel.js} "${services[@]}" deploy/confitura)
+files=("${modules[@]}" web/{panel.html,horizonte.css,panel.css,panel.js} "${services[@]}" deploy/confitura forge/catalog.json)
 for file in "${files[@]}"; do
     [[ -s "$file" ]] || { printf 'Falta %s\n' "$file" >&2; exit 1; }
 done
@@ -64,7 +64,7 @@ u confitura-panel - "Panel Confitura" /nonexistent /usr/sbin/nologin
 USERS
 touch "$config/panel-user"
 install -d -m 0755 "$dest" "$dest/confitura" "$dest/web"
-install -m 0644 "${modules[@]}" "$dest/confitura/"
+install -m 0644 "${modules[@]}" forge/catalog.json "$dest/confitura/"
 install -m 0644 web/{panel.html,horizonte.css,panel.css,panel.js} "$dest/web/"
 install -m 0644 "${services[@]}" "$units/"
 install -m 0755 deploy/confitura "$command"

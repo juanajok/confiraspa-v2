@@ -1,57 +1,253 @@
 {
-  "catalog_version": 1,
+  "catalog_version": 2,
   "roles": {
-    "library": { "path": "/media/Biblioteca", "env": "PATH_LIBRARY" },
-    "downloads": { "path": "/media/Descargas", "env": "PATH_DOWNLOADS" },
-    "backup": { "path": "/media/Backup", "env": "PATH_BACKUP" }
+    "library": {"path": "/media/Biblioteca", "env": "PATH_LIBRARY"},
+    "downloads": {"path": "/media/Descargas", "env": "PATH_DOWNLOADS"},
+    "backup": {"path": "/media/Backup", "env": "PATH_BACKUP"}
   },
   "derived_dirs": {
-    "DIR_TORRENTS": { "role": "downloads", "subpath": "torrents/completos" },
-    "DIR_TORRENTS_TEMP": { "role": "downloads", "subpath": "torrents/temp" },
-    "DIR_SERIES": { "role": "library", "subpath": "Series" },
-    "DIR_MOVIES": { "role": "library", "subpath": "Peliculas" },
-    "DIR_MUSIC": { "role": "library", "subpath": "Musica" },
-    "DIR_BOOKS": { "role": "library", "subpath": "Libros" }
+    "DIR_TORRENTS": {"role": "downloads", "subpath": "torrents/completos"},
+    "DIR_TORRENTS_TEMP": {"role": "downloads", "subpath": "torrents/temp"},
+    "DIR_SERIES": {"role": "library", "subpath": "Series"},
+    "DIR_MOVIES": {"role": "library", "subpath": "Peliculas"},
+    "DIR_MUSIC": {"role": "library", "subpath": "Musica"},
+    "DIR_BOOKS": {"role": "library", "subpath": "Libros"}
   },
+  "credentials": {
+    "SMB_PASS": "Contraseña de las carpetas compartidas",
+    "PLEX_CLAIM_TOKEN": "Código de vinculación de tu cuenta de Plex",
+    "TRANSMISSION_USER": "Usuario de Transmission",
+    "TRANSMISSION_PASS": "Contraseña de Transmission",
+    "AMULE_PASS": "Contraseña de conexión de aMule",
+    "AMULE_WEB_PASS": "Contraseña de la web de aMule"
+  },
+  "categories": ["Archivos", "Multimedia", "Descargas", "Sistema"],
   "apps": {
-    "samba": { "roles": ["library"], "credentials": ["SMB_PASS"] },
-    "plex": { "roles": ["library"], "credentials": ["PLEX_CLAIM_TOKEN"] },
-    "minidlna": { "roles": ["library"], "credentials": [] },
-    "kavita": { "roles": ["library"], "credentials": [] },
-    "calibre": { "roles": ["library"], "credentials": [] },
-    "transmission": { "roles": ["downloads"], "credentials": ["TRANSMISSION_USER", "TRANSMISSION_PASS"] },
-    "amule": { "roles": ["downloads"], "credentials": ["AMULE_PASS", "AMULE_WEB_PASS"] },
-    "sonarr": { "roles": ["library", "downloads"], "credentials": [] },
-    "arr_suite": { "roles": ["library", "downloads"], "credentials": [] },
-    "bazarr": { "roles": ["library"], "credentials": [] },
-    "rsync": { "roles": ["backup"], "credentials": [] },
-    "webmin": { "roles": [], "credentials": [] }
+    "samba": {
+      "name": "Samba",
+      "category": "Archivos",
+      "summary": "Carpetas compartidas en la red de casa",
+      "roles": ["library"],
+      "credentials": ["SMB_PASS"],
+      "requires": [],
+      "source": "Raspberry Pi OS",
+      "port": 445,
+      "detect": "smbd.service",
+      "data": ["/etc/samba", "/var/lib/samba"]
+    },
+    "plex": {
+      "name": "Plex",
+      "category": "Multimedia",
+      "summary": "Tus películas y series en la tele",
+      "roles": ["library"],
+      "credentials": ["PLEX_CLAIM_TOKEN"],
+      "requires": [],
+      "source": "Plex",
+      "port": 32400,
+      "detect": "plexmediaserver.service",
+      "data": ["/var/lib/plexmediaserver"]
+    },
+    "minidlna": {
+      "name": "MiniDLNA",
+      "category": "Multimedia",
+      "summary": "Vídeo, música y fotos para teles compatibles con DLNA",
+      "roles": ["library"],
+      "credentials": [],
+      "requires": [],
+      "source": "Raspberry Pi OS",
+      "port": 8200,
+      "detect": "minidlna.service",
+      "data": ["/etc/minidlna.conf", "/var/cache/minidlna"]
+    },
+    "kavita": {
+      "name": "Kavita",
+      "category": "Multimedia",
+      "summary": "Lee cómics y libros desde el navegador",
+      "roles": ["library"],
+      "credentials": [],
+      "requires": [],
+      "source": "GitHub",
+      "port": 5000,
+      "detect": "kavita.service",
+      "data": ["/var/lib/kavita"]
+    },
+    "calibre": {
+      "name": "Calibre",
+      "category": "Multimedia",
+      "summary": "Organiza tu biblioteca de libros electrónicos",
+      "roles": ["library"],
+      "credentials": [],
+      "requires": [],
+      "source": "Calibre",
+      "port": 8083,
+      "detect": "/opt/calibre/calibre/calibre",
+      "data": [],
+      "note": "Necesita un escritorio. Su web solo funciona con el programa abierto."
+    },
+    "transmission": {
+      "name": "Transmission",
+      "category": "Descargas",
+      "summary": "Gestor de torrents",
+      "roles": ["downloads"],
+      "credentials": ["TRANSMISSION_USER", "TRANSMISSION_PASS"],
+      "requires": [],
+      "source": "Raspberry Pi OS",
+      "port": 9091,
+      "detect": "transmission-daemon.service",
+      "data": ["/etc/transmission-daemon", "/var/lib/transmission-daemon"]
+    },
+    "amule": {
+      "name": "aMule",
+      "category": "Descargas",
+      "summary": "Descargas de la red eD2k",
+      "roles": ["downloads"],
+      "credentials": ["AMULE_PASS", "AMULE_WEB_PASS"],
+      "requires": [],
+      "source": "Raspberry Pi OS",
+      "port": 4711,
+      "detect": "amule-daemon.service",
+      "data": ["/var/lib/amule"]
+    },
+    "prowlarr": {
+      "name": "Prowlarr",
+      "category": "Descargas",
+      "summary": "Buscadores para Sonarr, Radarr y Lidarr",
+      "roles": [],
+      "credentials": [],
+      "requires": [],
+      "source": "Servarr",
+      "port": 9696,
+      "detect": "prowlarr.service",
+      "data": ["/var/lib/prowlarr"]
+    },
+    "sonarr": {
+      "name": "Sonarr",
+      "category": "Descargas",
+      "summary": "Sigue tus series y descarga los capítulos nuevos",
+      "roles": ["library", "downloads"],
+      "credentials": [],
+      "requires": [["transmission"]],
+      "source": "Servarr",
+      "port": 8989,
+      "detect": "sonarr.service",
+      "data": ["/var/lib/sonarr"]
+    },
+    "radarr": {
+      "name": "Radarr",
+      "category": "Descargas",
+      "summary": "Sigue tus películas y las descarga",
+      "roles": ["library", "downloads"],
+      "credentials": [],
+      "requires": [["transmission"]],
+      "source": "Servarr",
+      "port": 7878,
+      "detect": "radarr.service",
+      "data": ["/var/lib/radarr"]
+    },
+    "lidarr": {
+      "name": "Lidarr",
+      "category": "Descargas",
+      "summary": "Sigue tu música y la descarga",
+      "roles": ["library", "downloads"],
+      "credentials": [],
+      "requires": [["transmission"]],
+      "source": "Servarr",
+      "port": 8686,
+      "detect": "lidarr.service",
+      "data": ["/var/lib/lidarr"]
+    },
+    "bazarr": {
+      "name": "Bazarr",
+      "category": "Descargas",
+      "summary": "Subtítulos para tus series y películas",
+      "roles": ["library"],
+      "credentials": [],
+      "requires": [["sonarr", "radarr"]],
+      "source": "GitHub",
+      "port": 6767,
+      "detect": "bazarr.service",
+      "data": ["/var/lib/bazarr"]
+    },
+    "rsync": {
+      "name": "Servidor rsync",
+      "category": "Sistema",
+      "summary": "Recibe copias de otros equipos de la red",
+      "roles": ["backup"],
+      "credentials": [],
+      "requires": [],
+      "source": "Raspberry Pi OS",
+      "port": 873,
+      "detect": "/etc/rsyncd.conf",
+      "data": ["/etc/rsyncd.conf"],
+      "note": "No programa las copias de este servidor."
+    },
+    "webmin": {
+      "name": "Webmin",
+      "category": "Sistema",
+      "summary": "Administración avanzada, para quien la necesite",
+      "roles": [],
+      "credentials": [],
+      "requires": [],
+      "source": "Webmin",
+      "port": 10000,
+      "detect": "webmin.service",
+      "data": ["/etc/webmin"]
+    }
   },
+  "aliases": {"arr_suite": ["prowlarr", "radarr", "lidarr"]},
   "common": {
-    "system": { "hostname": "confiraspa", "timezone": "Etc/UTC" },
-    "storage": { "roles": [] },
-    "apps": { "enabled": [] },
-    "backup_defaults": { "schedule": "0 4 * * *", "retention": 7, "destinations": [] }
+    "system": {"hostname": "confiraspa", "timezone": "Etc/UTC"},
+    "storage": {"roles": []},
+    "apps": {"enabled": []},
+    "backup_defaults": {"schedule": "0 4 * * *", "retention": 7, "destinations": []}
   },
   "profiles": {
+    "solo_confitura": {
+      "name": "Solo Confitura",
+      "summary": "El panel, sin ninguna aplicación.",
+      "storage": {"roles": []},
+      "apps": {"enabled": []}
+    },
     "nas_familiar": {
-      "storage": { "roles": ["library", "backup"] },
-      "apps": { "enabled": ["samba"] },
-      "backup": { "destinations": [{ "type": "local", "role": "backup" }] }
+      "name": "NAS familiar",
+      "summary": "Carpetas compartidas para toda la casa y copia local diaria.",
+      "storage": {"roles": ["library", "backup"]},
+      "apps": {"enabled": ["samba"]},
+      "backup": {"destinations": [{"type": "local", "role": "backup"}]}
     },
     "multimedia": {
-      "storage": { "roles": ["library", "backup"] },
-      "apps": { "enabled": ["samba", "plex"] },
-      "backup": { "destinations": [{ "type": "local", "role": "backup" }] }
+      "name": "Multimedia",
+      "summary": "Tus películas y series en la tele, carpetas compartidas y copia local diaria.",
+      "storage": {"roles": ["library", "backup"]},
+      "apps": {"enabled": ["samba", "plex"]},
+      "backup": {"destinations": [{"type": "local", "role": "backup"}]}
     },
     "descargas": {
-      "storage": { "roles": ["library", "downloads"] },
-      "apps": { "enabled": ["transmission", "sonarr", "arr_suite", "bazarr"] }
+      "name": "Descargas",
+      "summary": "Series y películas que se buscan, descargan y ordenan solas.",
+      "storage": {"roles": ["library", "downloads"]},
+      "apps": {"enabled": ["transmission", "prowlarr", "sonarr", "radarr", "bazarr"]}
     },
     "todo": {
-      "storage": { "roles": ["library", "downloads", "backup"] },
-      "apps": { "enabled": ["samba", "plex", "minidlna", "kavita", "calibre", "transmission", "sonarr", "arr_suite", "bazarr"] },
-      "backup": { "destinations": [{ "type": "local", "role": "backup" }] }
+      "name": "Todo",
+      "summary": "Lo anterior, más música, libros y DLNA.",
+      "storage": {"roles": ["library", "downloads", "backup"]},
+      "apps": {
+        "enabled": [
+          "samba",
+          "plex",
+          "minidlna",
+          "kavita",
+          "calibre",
+          "transmission",
+          "prowlarr",
+          "sonarr",
+          "radarr",
+          "lidarr",
+          "bazarr"
+        ]
+      },
+      "backup": {"destinations": [{"type": "local", "role": "backup"}]}
     }
   }
 }

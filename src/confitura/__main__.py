@@ -9,7 +9,7 @@ import sys
 import time
 import uuid
 
-from . import account, formatting
+from . import account, catalog, formatting
 from .apply import ERRORS, RECOVERY
 from .client import call
 from .mounts import NAMES, ROLES, SHARED, annotate, assigned, plan
@@ -18,6 +18,8 @@ from .system import snapshot
 
 STATES = {"running": "En marcha", "succeeded": "Terminado", "failed": "Fallido"}
 OPTIONS = {"biblioteca": "library", "descargas": "downloads", "copias": "backup"}
+ROLE_STATES = {"ready": "asignado", "missing": "sin asignar", "disconnected": "no conectado",
+               "unknown": "sin datos"}
 DOWN = "El ejecutor no responde. Revisa sudo journalctl -u confitura-executor.service -n 50"
 
 
@@ -98,6 +100,33 @@ def format_disk(options):
     return finish(answer, "Disco formateado. Asígnalo con sudo confitura montajes", formatting.ERRORS)
 
 
+def applications(options):
+    """Solo lee: no hace falta permiso de administración."""
+    if not options.apps and not options.copias:
+        for app in catalog.describe()["apps"]:
+            print(f"{app['id']:<13}{app['name']}: {app['summary']}" + (" (instalada)" if app["installed"] else ""))
+        print("\nPerfiles:")
+        for profile in catalog.describe()["profiles"]:
+            print(f"  {profile['name']}: {' '.join(profile['apps']) or 'ninguna'}"
+                  + (" --copias" if profile["backup"] else ""))
+        return 0
+    disks = inventory()
+    result = catalog.plan(list(dict.fromkeys(options.apps)), options.copias, disks, assigned(disks or []))
+    print("Vista previa. Confitura todavía no instala aplicaciones.")
+    for app in result["apps"]:
+        print(f"{app['name']}: " + ("ya está instalada" if app["installed"] else f"se instalaría desde {app['source']}")
+              + (f". Hace falta para {', '.join(app['required_by'])}" if app["required_by"] else ""))
+        if app["credentials"]:
+            print("  Pedirá: " + ", ".join(app["credentials"]))
+    for role in result["roles"]:
+        print(f"Disco para {role['name']}: {ROLE_STATES[role['state']]}")
+    if result["backup"]:
+        print("Copia local: diaria. Todavía no se programa desde Confitura.")
+    if result["kept"]:
+        print("Se conservan sin cambios: " + ", ".join(result["kept"]))
+    return 0
+
+
 def mounts(options):
     call("job.list")  # Comprueba el permiso antes de preguntar nada.
     disks = inventory()
@@ -174,13 +203,20 @@ def main(arguments=None):
     command.add_argument("disco", nargs="?", metavar="IDENTIFICADOR", help="por ejemplo serial:1234")
     commands.add_parser("restablecer", help="crea un código nuevo si has olvidado la contraseña o ha caducado",
                         description="Quita la contraseña del panel y da un código para crear otra. No borra datos.")
+    command = commands.add_parser("aplicaciones", help="muestra el catálogo o qué haría falta para instalar",
+                                  description="Sin aplicaciones muestra el catálogo. No instala nada.")
+    command.add_argument("apps", nargs="*", metavar="APLICACIÓN", help="por ejemplo sonarr")
+    command.add_argument("--copias", action="store_true", help="incluye la copia local diaria")
     options = parser.parse_args(arguments)
+    if options.command == "aplicaciones" and not set(options.apps) <= set(catalog.APPS):
+        parser.error("aplicación desconocida. Consulta confitura aplicaciones")
     if options.command is None:
         print(json.dumps(snapshot(), indent=2))
         return 0
     try:
         return {"trabajos": lambda options: show_jobs(), "montajes": mounts,
-                "formatear": format_disk, "restablecer": lambda options: restore_access()}[options.command](options)
+                "formatear": format_disk, "aplicaciones": applications,
+                "restablecer": lambda options: restore_access()}[options.command](options)
     except PermissionError:
         return warn("Hace falta permiso de administración. Usa sudo confitura " + options.command)
     except (OSError, ValueError, KeyError):

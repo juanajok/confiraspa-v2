@@ -53,6 +53,7 @@ function showForm(first) {
   clearPlan();
   clearFormat();
   notice('', ui.avisoDiscos);
+  clearCatalog();
   edited.clear();
   jobId = null;
   ui.trabajo.textContent = '';
@@ -575,6 +576,144 @@ async function readDisks() {
   else ui.trabajo.textContent = '';
 }
 
+// Selección de aplicaciones. El servidor calcula qué falta: aquí solo se elige.
+let profiles = [];
+let appBoxes = new Map();
+let profileBoxes = new Map();
+let localCopy = null;
+
+function clearAppPlan() {
+  ui.resumenApps.textContent = '';
+  ui.planApps.hidden = true;
+  ui.planApps.replaceChildren();
+}
+
+function clearCatalog() {
+  clearAppPlan();
+  notice('', ui.avisoApps);
+  ui.catalogo.hidden = true;
+  appBoxes = new Map();
+  profileBoxes = new Map();
+  localCopy = null;
+  ui.perfiles.replaceChildren();
+  ui.listaApps.replaceChildren();
+}
+
+function option(parent, type, name, text) {
+  const label = document.createElement('label');
+  const input = document.createElement('input');
+  const title = document.createElement('span');
+  const detail = document.createElement('small');
+  input.type = type;
+  if (type === 'radio') input.name = 'perfil';
+  input.checked = false;
+  title.textContent = name;
+  detail.textContent = text;
+  label.append(input, title, detail);
+  parent.append(label);
+  return input;
+}
+
+function chosenApps() {
+  return [...appBoxes].filter(([, box]) => box.checked).map(([id]) => id);
+}
+
+// Una selección ajustada a mano deja de ser la del perfil.
+function selectionChanged() {
+  clearAppPlan();
+  notice('', ui.avisoApps);
+  const chosen = chosenApps();
+  for (const profile of profiles) {
+    profileBoxes.get(profile.id).checked = profile.backup === localCopy.checked &&
+      profile.apps.length === chosen.length && profile.apps.every(id => chosen.includes(id));
+  }
+}
+
+async function readCatalog() {
+  const data = await api('catalog');
+  const chosen = chosenApps();
+  const copy = Boolean(localCopy?.checked);
+  clearCatalog();
+  profiles = data.profiles;
+  for (const profile of profiles) {
+    const box = option(ui.perfiles, 'radio', profile.name, profile.summary);
+    profileBoxes.set(profile.id, box);
+    box.onchange = () => {
+      for (const [id, app] of appBoxes) app.checked = profile.apps.includes(id);
+      localCopy.checked = profile.backup;
+      selectionChanged();
+    };
+  }
+  const group = title => {
+    const heading = document.createElement('h3');
+    const list = document.createElement('div');
+    heading.textContent = title;
+    list.className = 'casillas';
+    ui.listaApps.append(heading, list);
+    return list;
+  };
+  for (const category of data.categories) {
+    const list = group(category);
+    for (const app of data.apps.filter(item => item.category === category)) {
+      const box = option(list, 'checkbox', app.name + (app.installed ? ' · Instalada' : ''),
+        [app.summary + '.', app.note].filter(Boolean).join(' '));
+      box.checked = chosen.includes(app.id);
+      box.onchange = selectionChanged;
+      appBoxes.set(app.id, box);
+    }
+  }
+  localCopy = option(group('Copias'), 'checkbox', 'Copia local diaria', 'Guarda copias en el disco de la función Copias.');
+  localCopy.checked = copy;
+  localCopy.onchange = selectionChanged;
+  selectionChanged();
+  ui.catalogo.hidden = false;
+}
+
+const roleStates = {ready: 'Asignado', missing: 'Sin asignar. Elígelo en «Almacenamiento»',
+  disconnected: 'Asignado, pero no está conectado', unknown: 'No se han podido consultar los discos'};
+
+async function previewApps() {
+  clearAppPlan();
+  const {apps, roles, kept, backup} = await api('catalog/plan', {apps: chosenApps(), backup: localCopy.checked});
+  const fresh = apps.filter(app => !app.installed);
+  const added = apps.filter(app => app.required_by.length);
+  ui.resumenApps.textContent = [
+    'Vista previa. No se ha cambiado nada.',
+    fresh.length ? 'Se instalarían: ' + fresh.map(app => app.name).join(', ')
+      : apps.length ? 'Ya está todo instalado.' : 'Solo Confitura. No se instalaría ninguna aplicación.',
+    ...added.map(app => 'Se añade ' + app.name + ' porque hace falta para ' + app.required_by.join(', ') + '.'),
+    kept.length && 'Se conservan sin cambios: ' + kept.join(', ') + '. Quitar la marca no desinstala nada.',
+    backup && 'La copia local todavía no se programa desde Confitura.'
+  ].filter(Boolean).join('\n');
+  const card = title => {
+    const section = document.createElement('section');
+    const heading = document.createElement('h3');
+    const list = document.createElement('dl');
+    heading.textContent = title;
+    section.append(heading, list);
+    ui.planApps.append(section);
+    return list;
+  };
+  if (roles.length) {
+    const list = card('Discos necesarios');
+    for (const role of roles) {
+      const line = row(list, role.name, roleStates[role.state] + '\n' + role.path + '\nPara ' + role.needed_by.join(', '));
+      if (role.state !== 'ready') line.className = 'warn';
+    }
+  }
+  for (const app of apps) {
+    const list = card(app.name);
+    row(list, 'Cambio', app.installed ? 'Ninguno. Ya está instalada' : 'Se instalaría desde ' + app.source);
+    if (app.note) row(list, 'Ten en cuenta', app.note);
+    if (app.credentials.length) row(list, 'Te pedirá', app.credentials.join('\n'));
+    row(list, 'Puerto', String(app.port));
+    if (app.roles.length) row(list, 'Usa los discos', app.roles.join(', '));
+    row(list, 'Al desinstalar se conserva', [...app.data, app.roles.length && 'Tus archivos en los discos']
+      .filter(Boolean).join('\n') || 'Nada que conservar');
+  }
+  ui.planApps.hidden = !apps.length && !roles.length;
+}
+
 async function start() {
   const session = await api('auth/session');
   if (session.authenticated) await refresh();
@@ -582,11 +721,13 @@ async function start() {
 }
 
 const diskActions = ['discos', 'previsualizar', 'aplicar', 'revisarFormateo', 'formatear'];
+const appActions = ['catalogo', 'revisarApps'];
 // Cambios en curso: solo se puede salir.
 const exclusive = ['aplicar', 'formatear'];
 
 function lockButtons(value) {
-  for (const id of ['cancelarFormateo', 'previsualizar', 'consultarDiscos', 'actualizar']) ui[id].disabled = value;
+  for (const id of ['cancelarFormateo', 'previsualizar', 'consultarDiscos', 'actualizar',
+    'consultarCatalogo', 'revisarApps']) ui[id].disabled = value;
   for (const button of formatButtons) button.disabled = value;
 }
 
@@ -619,6 +760,10 @@ function explain(kind, status) {
     return status ? 'La Raspberry no ha podido completar la consulta de los discos. Vuelve a intentarlo.'
       : 'No hay conexión con la Raspberry. Vuelve a intentarlo.';
   }
+  if (appActions.includes(kind)) {
+    return status ? 'La Raspberry no ha podido consultar las aplicaciones. Vuelve a intentarlo.'
+      : 'No hay conexión con la Raspberry. Vuelve a intentarlo.';
+  }
   if (ui.estado.hidden) {
     return status ? 'La Raspberry responde, pero el panel aún no está listo. Se volverá a intentar solo.'
       : 'No se puede conectar con la Raspberry. Puede estar arrancando: se volverá a intentar solo.';
@@ -646,10 +791,11 @@ function failed(kind, status) {
     }
     ui.acciones.hidden = false;
   }
-  notice(explain(kind, status), diskActions.includes(kind) ? ui.avisoDiscos : ui.aviso);
+  notice(explain(kind, status), diskActions.includes(kind) ? ui.avisoDiscos
+    : appActions.includes(kind) ? ui.avisoApps : ui.aviso);
 }
 
-// kind: auto (temporizador), leer (Actualizar), entrar, salir o una de diskActions.
+// kind: auto (temporizador), leer (Actualizar), entrar, salir o una de diskActions o appActions.
 async function run(action, kind) {
   if (task) {
     if (kind === 'auto' || kind === task.kind || task.kind === 'entrar' || task.kind === 'salir') return;
@@ -663,10 +809,11 @@ async function run(action, kind) {
   enterLabel();
   if (kind === 'entrar') ui.entrar.textContent = 'Comprobando…';
   if (kind === 'leer') ui.actualizar.textContent = 'Actualizando…';
-  // La lectura automática no borra un aviso de discos: puede que aún no se haya leído.
+  // La lectura automática no borra un aviso de una sección: puede que aún no se haya leído.
   if (kind !== 'auto') {
     notice('');
     notice('', ui.avisoDiscos);
+    notice('', ui.avisoApps);
   }
   let retry = false;
   try {
@@ -730,6 +877,11 @@ ui.formateo.onsubmit = event => {
 ui.cancelarFormateo.onclick = () => {
   clearFormat();
   notice('', ui.avisoDiscos);
+};
+ui.consultarCatalogo.onclick = () => run(readCatalog, 'catalogo');
+ui.catalogo.onsubmit = event => {
+  event.preventDefault();
+  return run(previewApps, 'revisarApps');
 };
 ui.salir.onclick = () => run(async () => {
   await api('auth/logout', {});

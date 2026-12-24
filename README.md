@@ -12,13 +12,13 @@ sudo bash deploy/install.sh
 
 Abre la dirección HTTPS que muestra la terminal. **Antes de introducir el código, compara la huella SHA-256 del certificado con la impresa por SSH.** Si difieren, detente. Crea la contraseña de administración en el navegador. El código caduca en 15 minutos. Si caduca, o si más adelante olvidas la contraseña, ejecuta `sudo confitura restablecer`.
 
-El panel consulta el equipo, la CPU, la temperatura, la memoria, la swap, ZRAM y el disco cada 15 segundos. El [sol de Horizonte](docs/arquitectura.md#el-sol-de-horizonte) resume sensores, red, servicios y temporizadores de APT. El uso de CPU y el tráfico aparecen tras dos lecturas. El historial conserva hasta 60 muestras en la pestaña. El instalador conserva la cuenta al repetirse y reinicia el servicio. El [inventario de discos](docs/arquitectura.md#inventario-de-almacenamiento) se consulta bajo demanda y permite [asignar volúmenes ext4](docs/instalacion.md#asignar-los-discos) a biblioteca, descargas y copias, con vista previa y recuperación si algo falla. También permite [formatear discos sin contenido reconocible](docs/instalacion.md#formatear-un-disco). La gestión de aplicaciones sigue pendiente. [Requisitos, efectos y diagnóstico](docs/instalacion.md).
+El panel consulta el equipo, la CPU, la temperatura, la memoria, la swap, ZRAM y el disco cada 15 segundos. El [sol de Horizonte](docs/arquitectura.md#el-sol-de-horizonte) resume sensores, red, servicios y temporizadores de APT. El uso de CPU y el tráfico aparecen tras dos lecturas. El historial conserva hasta 60 muestras en la pestaña. El instalador conserva la cuenta al repetirse y reinicia el servicio. El [inventario de discos](docs/arquitectura.md#inventario-de-almacenamiento) se consulta bajo demanda y permite [asignar volúmenes ext4](docs/instalacion.md#asignar-los-discos) a biblioteca, descargas y copias, con vista previa y recuperación si algo falla. También permite [formatear discos sin contenido reconocible](docs/instalacion.md#formatear-un-disco). En «Aplicaciones» se elige un perfil y se consulta [qué haría falta para instalarlo](docs/instalacion.md#elegir-aplicaciones). La instalación sigue pendiente. [Requisitos, efectos y diagnóstico](docs/instalacion.md).
 
 ## Probar la maqueta de Horizonte
 
 Abre [web/index.html](web/index.html) en tu navegador desde una copia local del repositorio. Funciona sin servidor ni conexión a Internet. En **Asistente**, elige un perfil, ajusta las aplicaciones y revisa el resultado. Puedes desmarcarlas todas para empezar solo con Confitura.
 
-La maqueta utiliza datos ficticios. El alta, los trabajos y la instalación se simulan en el navegador. El cuadro de mando conserva sus datos de ejemplo. Los perfiles de la demo aún no están conectados a Forge.
+La maqueta utiliza datos ficticios. El alta, los trabajos y la instalación se simulan en el navegador. El cuadro de mando conserva sus datos de ejemplo. Los perfiles y las aplicaciones son los del [catálogo de Forge](forge/catalog.json).
 
 ## Consultar el equipo local
 

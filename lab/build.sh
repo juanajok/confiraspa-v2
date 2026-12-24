@@ -11,10 +11,11 @@ flock -n -x 8 || { echo 'Hay máquinas en ejecución.' >&2; exit 1; }
 image=2026-12-18-raspios-trixie-arm64-lite.img
 export LD_LIBRARY_PATH="$PWD/tools/usr/lib/x86_64-linux-gnu"
 export PATH="$PWD/tools/usr/bin:$PATH"
-mkdir -p payload/{web,src/confitura,deploy,debs}
+mkdir -p payload/{web,src/confitura,deploy,debs,forge}
 cp "$repo"/web/{panel.html,panel.js,panel.css,horizonte.css} payload/web/
-cp "$repo"/src/confitura/{__init__,__main__,account,client,executor,formatting,jobs,mounts,server,storage,system,apply}.py payload/src/confitura/
+cp "$repo"/src/confitura/{__init__,__main__,account,catalog,client,executor,formatting,jobs,mounts,server,storage,system,apply}.py payload/src/confitura/
 cp "$repo"/deploy/{install.sh,confitura,confitura.service,confitura-executor.service,confitura-executor.socket,confitura-format.service} payload/deploy/
+cp "$repo"/forge/catalog.json payload/forge/
 cp "$repo"/lab/{check.py,guest.sh,probe.py,slow.py} payload/
 cp debs/python3*.deb payload/debs/
 chmod 644 payload/debs/*.deb

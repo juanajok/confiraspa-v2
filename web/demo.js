@@ -66,9 +66,9 @@ const glifos={
   rsync:'<rect x="5" y="5" width="16" height="16" fill="var(--sol-2)"/><rect x="19" y="19" width="16" height="16" fill="none" stroke="var(--tinta)" stroke-width="3"/>',
   webmin:'<rect x="6" y="6" width="12" height="12" fill="var(--sol-3)"/><rect x="22" y="6" width="12" height="12" fill="none" stroke="var(--tinta)" stroke-width="3"/><rect x="6" y="22" width="12" height="12" fill="none" stroke="var(--tinta)" stroke-width="3"/><rect x="22" y="22" width="12" height="12" fill="var(--sol-1)"/>',
   xrdp:'<rect x="4" y="7" width="32" height="20" fill="none" stroke="var(--tinta)" stroke-width="3"/><polygon points="20,27 28,35 12,35" fill="var(--sol-2)"/>',
-  nas:'<rect x="6" y="18" width="36" height="24" fill="var(--sol-2)"/><circle cx="24" cy="14" r="9" fill="none" stroke="var(--tinta)" stroke-width="3"/>',
-  multi:'<polygon points="10,6 42,24 10,42" fill="var(--sol-3)"/><circle cx="12" cy="24" r="5" fill="var(--tinta)"/>',
-  desc:'<polygon points="6,8 42,8 24,26" fill="var(--sol-1)"/><rect x="6" y="32" width="36" height="8" fill="var(--tinta)"/>',
+  nas_familiar:'<rect x="6" y="18" width="36" height="24" fill="var(--sol-2)"/><circle cx="24" cy="14" r="9" fill="none" stroke="var(--tinta)" stroke-width="3"/>',
+  multimedia:'<polygon points="10,6 42,24 10,42" fill="var(--sol-3)"/><circle cx="12" cy="24" r="5" fill="var(--tinta)"/>',
+  descargas:'<polygon points="6,8 42,8 24,26" fill="var(--sol-1)"/><rect x="6" y="32" width="36" height="8" fill="var(--tinta)"/>',
   todo:'<rect x="4" y="24" width="18" height="18" fill="var(--sol-2)"/><circle cx="33" cy="33" r="9" fill="var(--sol-4)"/><polygon points="24,4 34,20 14,20" fill="var(--sol-3)"/>'
 };
 const glifo=(k,vb=40)=>`<svg class="glifo" viewBox="0 0 ${vb} ${vb}" aria-hidden="true">${glifos[k]}</svg>`;
@@ -299,15 +299,25 @@ function aplicarUpd(){U.fase='act';U.paso=0;const j=newJob('update.apply','Actua
 
 /* ---------- Asistente ---------- */
 const pasosA=['Emparejar','Cuenta','Perfil','Revisar','Aplicar'];
+// Mismos perfiles que forge/catalog.json. Una prueba comprueba que coinciden.
 const perfiles=[
-  {id:'nas',n:'NAS familiar',d:'Carpetas compartidas para toda la casa y copia local diaria.',apps:['samba', 'rsync']},
-  {id:'multi',n:'Multimedia',d:'Tus películas y series en la tele, ordenadas solas.',apps:['plex', 'sonarr', 'radarr', 'samba']},
-  {id:'desc',n:'Descargas',d:'Un gestor de torrents siempre encendido.',apps:['transmission', 'samba']},
-  {id:'todo',n:'Todo',d:'Todo lo anterior, más copia en la nube.',apps:['samba', 'plex', 'sonarr', 'radarr', 'transmission', 'rsync', 'rclone']}
+  {id:'nas_familiar',n:'NAS familiar',d:'Carpetas compartidas para toda la casa y copia local diaria.',copia:true,apps:['samba']},
+  {id:'multimedia',n:'Multimedia',d:'Tus películas y series en la tele, carpetas compartidas y copia local diaria.',copia:true,apps:['samba', 'plex']},
+  {id:'descargas',n:'Descargas',d:'Series y películas que se buscan, descargan y ordenan solas.',copia:false,apps:['transmission', 'prowlarr', 'sonarr', 'radarr', 'bazarr']},
+  {id:'todo',n:'Todo',d:'Lo anterior, más música, libros y DLNA.',copia:true,apps:['samba', 'plex', 'minidlna', 'kavita', 'calibre', 'transmission', 'prowlarr', 'sonarr', 'radarr', 'lidarr', 'bazarr']}
 ];
 const opciones = {
-  samba: 'Samba', plex: 'Plex', sonarr: 'Sonarr', radarr: 'Radarr',
-  transmission: 'Transmission', rsync: 'Copia local (rsync)', rclone: 'Copia en la nube (rclone)'
+  samba: 'Samba',
+  plex: 'Plex',
+  minidlna: 'MiniDLNA',
+  kavita: 'Kavita',
+  calibre: 'Calibre',
+  transmission: 'Transmission',
+  prowlarr: 'Prowlarr',
+  sonarr: 'Sonarr',
+  radarr: 'Radarr',
+  lidarr: 'Lidarr',
+  bazarr: 'Bazarr'
 };
 function seleccionInicial(perfil) {
   return perfiles.find(p => p.id === perfil).apps.slice();
@@ -315,9 +325,9 @@ function seleccionInicial(perfil) {
 function casillas() {
   return Object.entries(opciones).map(([id, nombre]) =>
     `<label><input type="checkbox" name="app" value="${id}" ${A.apps.includes(id) ? 'checked' : ''}> ${nombre}</label>`
-  ).join('');
+  ).join('') + `<label><input type="checkbox" name="copia" ${A.copia ? 'checked' : ''}> Copia local diaria</label>`;
 }
-const A={apps:seleccionInicial('multi'),paso:0,host:'raspberrypi',usuario:'familia',zona:'Europe/Madrid',perfil:'multi',aplicando:-1,hecho:false};
+const A={apps:seleccionInicial('multimedia'),copia:true,paso:0,host:'raspberrypi',usuario:'familia',zona:'Europe/Madrid',perfil:'multimedia',aplicando:-1,hecho:false};
 const hostOk=v=>/^[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,46}[a-zA-Z0-9])?$/.test(v);
 function pintaAsis(){
   $('#pasos').innerHTML=pasosA.map((p,i)=>`<li${i===A.paso?' aria-current="step"':''} class="${i<A.paso?'hecho':''}"><b>${i+1}</b>${p}</li>`).join('');
@@ -336,7 +346,7 @@ function pintaAsis(){
       <div id="opciones">${casillas()}</div>
     </fieldset>`;
   if(A.paso===3)h=`<h1 id="h-asis">Revisa antes de aplicar</h1><p class="lead">Hasta que pulses «Aplicar» no se ha cambiado nada en la Pi.</p>
-    <dl class="rev"><div><dt>Servidor</dt><dd class="dato">${esc(A.host)}.local</dd></div><div><dt>Cuenta</dt><dd>${esc(A.usuario)} · sin contraseña en la demo</dd></div><div><dt>Perfil</dt><dd>${P.n}</dd></div><div><dt>Se instalará</dt><dd>${A.apps.map(id => opciones[id]).join(', ') || 'Solo Confitura'}</dd></div><div><dt>Discos</dt><dd>La demo no modifica discos.</dd></div><div><dt>Red</dt><dd>Cortafuegos activo; panel solo en la red de casa</dd></div><div><dt>Zona horaria</dt><dd>${esc(A.zona)}</dd></div></dl>`;
+    <dl class="rev"><div><dt>Servidor</dt><dd class="dato">${esc(A.host)}.local</dd></div><div><dt>Cuenta</dt><dd>${esc(A.usuario)} · sin contraseña en la demo</dd></div><div><dt>Perfil</dt><dd>${P.n}</dd></div><div><dt>Se instalará</dt><dd>${A.apps.map(id => opciones[id]).join(', ') || 'Solo Confitura'}</dd></div><div><dt>Copias</dt><dd>${A.copia ? 'Copia local diaria' : 'Sin copias'}</dd></div><div><dt>Discos</dt><dd>La demo no modifica discos.</dd></div><div><dt>Red</dt><dd>Cortafuegos activo; panel solo en la red de casa</dd></div><div><dt>Zona horaria</dt><dd>${esc(A.zona)}</dd></div></dl>`;
   if(A.paso===4){
     const est=i=>A.hecho||i<A.aplicando?'ok':i===A.aplicando?'info':'pend';
     const txt=i=>A.hecho||i<A.aplicando?'Hecho':i===A.aplicando?'En curso':'En espera';
@@ -448,11 +458,13 @@ $('#paso').addEventListener('input',e=>{
   if(e.target.name==='perfil'){
     A.perfil=e.target.value;
     A.apps=seleccionInicial(A.perfil);
+    A.copia=perfiles.find(p => p.id === A.perfil).copia;
     $('#opciones').innerHTML=casillas();
   }
   if(e.target.name==='app'){
-    A.apps=Array.from(document.querySelectorAll('#opciones input:checked'), el => el.value);
+    A.apps=Array.from(document.querySelectorAll('#opciones input[name=app]:checked'), el => el.value);
   }
+  if(e.target.name==='copia')A.copia=e.target.checked;
 });
 $('#asis-form').addEventListener('submit',e=>{e.preventDefault();
   if(A.paso===1&&!hostOk(A.host)){$('#host').focus();return;}

@@ -71,5 +71,14 @@ details :is(th,td){border-bottom:1px solid var(--regla);padding:6px}
 #formateoDisco{white-space:pre-line;font-family:var(--f-dato)}
 #resumenPlan,#trabajo{white-space:pre-line}
 /* Queda a la vista en cualquier punto de la sección, sea cual sea el botón pulsado. */
-#avisoDiscos:not(:empty){position:sticky;bottom:12px;padding:14px;border:2px solid var(--aviso);background:var(--plano);color:var(--aviso)}
+:is(#avisoDiscos,#avisoApps):not(:empty){position:sticky;bottom:12px;padding:14px;border:2px solid var(--aviso);background:var(--plano);color:var(--aviso)}
 #cambios{overflow-x:auto;padding:14px;border:1px solid var(--regla);background:var(--plano);font:500 13px/1.7 var(--f-dato)}
+#catalogo fieldset{border:0;padding:0;margin:24px 0 0}
+#catalogo legend{font-weight:600;font-size:18px;padding:0}
+#catalogo h3{margin-top:18px}
+#catalogo>.btn{margin-top:18px}
+.casillas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:4px 24px;margin-top:8px}
+.casillas label{display:grid;grid-template-columns:20px minmax(0,1fr);gap:0 12px;align-items:center;align-content:start;min-height:44px;padding-block:6px;cursor:pointer}
+.casillas input{accent-color:var(--accion);width:20px;height:20px;margin:0}
+.casillas small{grid-column:2;font-size:14px;color:var(--tinta-2)}
+#resumenApps{white-space:pre-line}
