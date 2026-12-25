@@ -7,11 +7,15 @@ export TMPDIR="$PWD/tmp" TMP="$PWD/tmp" TEMP="$PWD/tmp"
 export PATH="$PWD/tools/usr/bin:$PATH"
 export LD_LIBRARY_PATH="$PWD/tools/usr/lib/x86_64-linux-gnu"
 profile=${1:-pi3-1}
+# actualizar prueba solo la actualización de Confitura, con un corte a mitad.
+mode=${2:-completo}
+[[ $mode == completo || ( $mode == actualizar && $profile != pi3-* && $profile != pi4-1 ) ]] || {
+    echo "Uso: run.sh PERFIL [actualizar]. La actualización se prueba en los perfiles virt." >&2; exit 2; }
 [[ -O . && $EUID -ne 0 ]] || exit 1
 umask 077
 exec 8>base.lock
 flock -n -s 8 || { echo 'Se está preparando la imagen.' >&2; exit 1; }
-for file in deploy/{install.sh,confitura,confitura.service,confitura-executor.service,confitura-executor.socket,confitura-format.service,confitura-app.service,confitura-backup.service,confitura-backup-daily.service,confitura-backup-daily.timer} src/confitura/{__init__,__main__,account,apps,backup,catalog,client,executor,formatting,jobs,mounts,server,settings,storage,system,wizard,apply}.py web/{panel.html,panel.css,panel.js,horizonte.css} forge/catalog.json; do
+for file in deploy/{install.sh,confitura,confitura.service,confitura-executor.service,confitura-executor.socket,confitura-format.service,confitura-app.service,confitura-backup.service,confitura-backup-daily.service,confitura-backup-daily.timer,confitura-update.service,package.sh} src/confitura/{__init__,__main__,account,apps,backup,catalog,client,executor,formatting,jobs,mounts,release,server,settings,storage,system,update,wizard,apply}.py src/confitura/VERSION web/{panel.html,panel.css,panel.js,horizonte.css} forge/catalog.json; do
     if ! cmp -s "$repo/$file" "payload/$file"; then
         echo "La imagen no contiene la versión actual de $file. Ejecuta bash lab/build.sh." >&2
         exit 1
@@ -24,7 +28,9 @@ case "$profile" in
     pi5-2|pi5-4|pi5-8|pi5-16) machine=virt; cpu=cortex-a76 ;;
     *) echo "Perfil desconocido: $profile" >&2; exit 2 ;;
 esac
-dir=$(mktemp -d "$PWD/$profile.XXXXXX")
+name=$profile
+if [[ $mode == actualizar ]]; then name=actualizar-$profile; fi
+dir=$(mktemp -d "$PWD/$name.XXXXXX")
 echo "$dir"
 if [[ $machine == virt ]]; then
     args=(-machine virt -cpu "$cpu" -smp 4 -m "${profile#*-}G" -kernel kernel/boot/vmlinuz-* -initrd initrd.img)
@@ -55,17 +61,20 @@ if [[ $profile == pi3-512m ]]; then
 else
     mib=$(( ${profile#*-} * 1024 ))
 fi
-cmd+=" rw systemd.unit=confitura-lab.service systemd.show_status=yes systemd.firstboot=no"
+cmd+=" rw systemd.unit=lab-confitura.service systemd.show_status=yes systemd.firstboot=no"
 for unit in systemd-udev-trigger.service timers.target regenerate_ssh_host_keys.service \
             apparmor.service ldconfig.service rpi-resize.service systemd-binfmt.service \
             systemd-random-seed.service; do
     cmd+=" systemd.mask=$unit"
 done
+if [[ $mode == actualizar ]]; then cmd+=" lab.update"; fi
 cmd+=" cloud-init=disabled fsck.mode=skip panic=5"
 qemu-img create -q -f qcow2 -F raw -b "$PWD/base.img" "$dir/disk"
 for phase in install reboot; do
     if [[ $phase == reboot ]]; then
         cmd+=" systemd.wants=confitura.service systemd.wants=confitura-executor.service"
+        # En una Raspberry la inicia multi-user.target, que el ensayo no usa.
+        if [[ $mode == actualizar ]]; then cmd+=" systemd.wants=confitura-recover.service"; fi
         # systemd necesita los UUID al arrancar para montar el disco de datos.
         if [[ $machine == virt ]]; then
             cmd=${cmd/ systemd.mask=systemd-udev-trigger.service/}

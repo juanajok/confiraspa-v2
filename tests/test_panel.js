@@ -25,6 +25,8 @@ const limits = [];
 let wizardReply = {step: 'ajustes', apps: [], backup: false, done: true};
 let poll;
 let requests = 0;
+let reloads = 0;
+const stored = {};
 const browser = {
   document: {createElement: element, querySelectorAll: () => elements},
   AbortSignal: {timeout() {
@@ -35,7 +37,8 @@ const browser = {
   crypto: {randomUUID: () => 'peticion-' + ++requests},
   AbortController,
   window: {},
-  location: {hostname: '192.168.1.5', pathname: '/', hash: ''},
+  location: {hostname: '192.168.1.5', pathname: '/', hash: '', reload() { reloads++; }},
+  sessionStorage: {getItem: key => stored[key] ?? null, setItem(key, value) { stored[key] = value; }, removeItem(key) { delete stored[key]; }},
   history: {replaceState(state, title, url) { browser.location.hash = url.startsWith('#') ? url : ''; }},
   setTimeout(callback) { poll = callback; },
   clearTimeout() { poll = undefined; },
@@ -838,4 +841,73 @@ async function testWizard(catalogReply) {
   assert.equal(ui.guia.hidden, true);
   assert.deepEqual(replies, []);
 }
-test().catch(error => { console.error(error); process.exitCode = 1; });
+
+async function testVersion() {
+  const info = {version: '0.1.0-beta.1', enabled: true, available: null, size: null, checked_at: null};
+  const reading = [200, {hostname: 'pi', interfaces: [], sample_seconds: 1}];
+  const lines = () => ui.versiones.children.map(line => line.children.map(cell => cell.textContent).join(': ')).join('\n');
+  browser.location.hash = '';
+  wizardReply = {...wizardReply, done: true};
+  ui.clave.value = 'clave simulada';
+  replies.push([200, {}], reading);
+  ui.acceso.onsubmit({preventDefault() {}});
+  for (let i = 0; i < 12; i++) await tick();
+  assert.equal(ui.confitura.hidden, false);
+  // Sin la clave pública no se ofrece buscar.
+  replies.push([200, {...info, enabled: false}], [200, {jobs: []}]);
+  await ui.consultarVersion.onclick();
+  assert.equal(ui.buscarVersion.hidden, true);
+  assert.match(ui.versionDetalle.textContent, /no lleva la clave/);
+  replies.push([200, info], [200, {jobs: []}]);
+  await ui.consultarVersion.onclick();
+  assert.match(lines(), /Instalada: 0\.1\.0-beta\.1\n.*Todavía no/);
+  assert.equal(ui.instalarVersion.hidden, true);
+  // Repetir tras un corte envía la misma petición.
+  replies.push([0]);
+  await ui.buscarVersion.onclick();
+  assert.match(ui.avisoVersion.textContent, /no se hará dos veces/);
+  const first = JSON.parse(calls.at(-1).options.body);
+  const check = {id: 'v1', operation: 'update.check', state: 'succeeded', summary: {}, finished_at: 1};
+  const found = {...info, available: '0.1.0-beta.2', size: 1e6, checked_at: 1};
+  replies.push([200, {job: check}], [200, found], [200, {jobs: [check]}]);
+  await ui.buscarVersion.onclick();
+  assert.deepEqual(JSON.parse(calls.at(-3).options.body), first);
+  assert.equal(ui.instalarVersion.hidden, false);
+  assert.match(ui.instalarVersion.textContent, /0\.1\.0-beta\.2/);
+  assert.match(ui.versionDetalle.textContent, /volver a entrar/);
+  // Un fallo previo al cambio deja la sesión abierta y lo explica.
+  const install = {id: 'v2', operation: 'update.install', summary: {version: '0.1.0-beta.2'}, state: 'failed', error: 'untrusted', recovery: 'not_needed', finished_at: 1};
+  replies.push([200, {job: install}], [200, found], [200, {jobs: [install]}]);
+  await ui.instalarVersion.onclick();
+  assert.match(ui.trabajoVersion.textContent, /ha fallado[^]*firma[^]*No se ha cambiado nada/);
+  // Durante la instalación el panel desaparece y vuelve sin la sesión: se recarga la página.
+  replies.push([200, {job: {...install, state: 'running', step: 'save'}}]);
+  const running = ui.instalarVersion.onclick();
+  await tick();
+  assert.match(ui.trabajoVersion.textContent, /Instalando[^]*No apagues/);
+  assert.equal(stored.reinicio, '1');  // Recargar a mano también enseña el resultado.
+  replies.push([0]);
+  await poll();
+  await running;
+  assert.match(ui.avisoVersion.textContent, /reiniciando/);
+  replies.push([401]);
+  await poll();
+  assert.equal(reloads, 1);
+  assert.equal(stored.reinicio, '1');
+  assert.deepEqual(replies, []);
+  // La página nueva lo explica y muestra el resultado al entrar.
+  replies.push([200, {setup: false, authenticated: false}]);
+  vm.runInNewContext(read('panel.js'), {...browser});
+  await tick();
+  assert.match(ui.detalle.textContent, /Entra otra vez/);
+  ui.clave.value = 'clave simulada';
+  const done = {...install, state: 'succeeded', error: null};
+  replies.push([200, {}], reading, [200, {...info, version: '0.1.0-beta.2', checked_at: 1}], [200, {jobs: [done]}]);
+  ui.acceso.onsubmit({preventDefault() {}});
+  for (let i = 0; i < 12; i++) await tick();
+  assert.match(ui.trabajoVersion.textContent, /actualizado a 0\.1\.0-beta\.2/);
+  assert.match(lines(), /Ninguna más nueva/);
+  assert.equal(stored.reinicio, undefined);
+  assert.deepEqual(replies, []);
+}
+test().then(testVersion).catch(error => { console.error(error); process.exitCode = 1; });

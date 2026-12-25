@@ -195,11 +195,31 @@ Para ver por qué ha fallado
 sudo journalctl -u confitura-app.service -u smbd.service -n 50 --no-pager
 ```
 
+## Actualizar Confitura
+
+Todavía no se ha publicado ninguna versión: hasta entonces no hay nada que actualizar y el panel puede indicar que falta la clave de comprobación.
+
+1. En «Versión de Confitura» pulsa «Ver versión» y «Buscar actualizaciones». La consulta se hace a GitHub y solo cuando la pides.
+2. Si hay una versión nueva, pulsa «Actualizar a…». El panel deja de responder un par de minutos. No apagues la Raspberry.
+3. Vuelve a entrar para ver el resultado. Desde otro dispositivo, pulsa «Ver versión».
+
+Tus ajustes, la contraseña, los discos y las aplicaciones no cambian. Si la versión nueva no se instala o no responde, vuelve sola la anterior. También si se va la luz a mitad, al encenderse de nuevo.
+
+El certificado tampoco cambia, salvo que hubiera caducado. En ese caso el navegador volverá a avisar y hay que [comprobar la huella nueva](#mantenimiento-y-límites).
+
+Por SSH se hace lo mismo con
+
+```bash
+sudo confitura actualizar confitura
+```
+
+`confitura version` muestra la versión instalada. Si el panel no vuelve, reinicia la Raspberry. Si sigue igual, revisa `sudo journalctl -u confitura-update.service -u confitura-recover.service -n 50` y repite `sudo bash deploy/install.sh`, que conserva la cuenta y la configuración. [Detalles y límites](ejecutor.md#actualizar-confitura).
+
 ## Mantenimiento y límites
 
 El servicio escucha por IPv4 en 8443 y admite peticiones de loopback y rangos privados. Esto puede incluir otras redes privadas enrutadas. Evita redirecciones de puertos y proxies. Si el cortafuegos bloquea la conexión, revisa su política para tu subred. El panel no necesita acceso desde Internet.
 
-Repite el instalador tras un cambio de IP o para renovar el certificado cuando quede menos de una semana de su año de validez. Comprueba de nuevo la huella. La actualización reemplaza los archivos desplegados y carece de reversión automática.
+Repite el instalador tras un cambio de IP o para renovar el certificado cuando quede menos de una semana de su año de validez. Comprueba de nuevo la huella. Repetir el instalador a mano reemplaza los archivos desplegados y no se deshace solo. La [actualización desde el panel](#actualizar-confitura), sí.
 
 Para diagnosticar el arranque y consultar la huella desde SSH
 

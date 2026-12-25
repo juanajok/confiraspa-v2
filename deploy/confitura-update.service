@@ -1,0 +1,25 @@
+[Unit]
+Description=Actualización de Confitura
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+# SECURITY: sustituye el propio Confitura, así que necesita root, red y escribir en el
+# sistema. La inicia el ejecutor y sin su petición termina sin hacer nada. La protección
+# es que solo instala paquetes firmados, más nuevos que la versión instalada.
+Type=oneshot
+WorkingDirectory=/opt/confitura
+ExecStart=/usr/bin/python3 -BsE -m confitura.release
+# Si se detiene a medias, vuelve a la versión anterior. Sin cambios a medias no hace nada.
+ExecStopPost=/bin/sh -c '[ ! -e /var/lib/confitura-update/pending.json ] || exec /usr/bin/python3 -I /var/lib/confitura-update/recover.py recover'
+StateDirectory=confitura-update
+StateDirectoryMode=0755
+TimeoutStartSec=1800
+TimeoutStopSec=600
+UMask=0077
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictRealtime=yes

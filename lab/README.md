@@ -46,6 +46,16 @@ En los perfiles `virt`, QEMU asigna la memoria solicitada y cuatro CPU. Se usa e
 4. En los perfiles `virt`, la máquina se corta sin apagar mientras aplica un montaje. El registro indica `LAB_CUT`. En el siguiente arranque se comprueba que el cambio se completa, y que al desconectar el disco nada puede escribir en su carpeta de la SD.
 5. QEMU vuelve a arrancar con el mismo disco. La unidad de ensayo solicita el servicio, comprueba que está habilitado y activo y repite el acceso. Esto prueba persistencia y arranque bajo systemd. La entrada por SSH, el cortafuegos y el acceso desde otro equipo de la LAN quedan para una prueba física.
 
+## Actualización de Confitura
+
+Los perfiles `virt` tienen un ensayo aparte, porque el completo ya tarda bastante
+
+```bash
+bash lab/run.sh pi5-2 actualizar
+```
+
+Un servidor HTTPS dentro del invitado hace de GitHub, con una clave de firma creada para el ensayo y paquetes de `deploy/package.sh`. Rechaza un paquete firmado con otra clave, instala uno correcto, comprueba que se conservan la cuenta, el certificado y los ajustes, y recupera la versión anterior cuando la nueva no responde. Por último corta la máquina con el programa y la unidad del panel vacíos, y en el arranque siguiente comprueba que todo ha vuelto. El registro indica `LAB_UPDATE` y `LAB_CUT update`. No prueba GitHub real ni la conexión de una placa.
+
 Para consultar los registros más recientes sin arrancar ninguna máquina usa `python3 lab/report.py`. El resumen incluye la memoria que Linux ha podido utilizar y la última fase confirmada.
 
 Cada ejecución imprime la ruta de `install.log` y `reboot.log`. Busca `LAB_OK setup`, `LAB_OK repeat` y `LAB_OK reboot`. El ejecutor comprueba que la copia de Confitura incluida coincide con el código actual. La matriz registra PASS o FAIL por perfil y devuelve un código distinto de cero si falla alguno. Una prueba del panel puede superar sus comprobaciones aunque el kernel de la máquina virtual avise de periféricos ausentes.

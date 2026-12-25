@@ -12,7 +12,7 @@ Diseño para [#36](https://github.com/juanajok/confiraspa-v2/issues/36) y para l
 
 ## Alcance
 
-Hay cinco operaciones que modifican el equipo. La primera es aplicar los montajes que muestra la [vista previa](arquitectura.md#vista-previa-de-montajes), también con un volumen compartido. El [formateo](#formatear) es la segunda e [instalar Samba](#instalar-samba), la tercera. La cuarta es [gestionar lo instalado](#gestionar-samba) y la quinta, [cambiar los ajustes del equipo](#ajustes-del-equipo).
+Hay seis operaciones que modifican el equipo. La primera es aplicar los montajes que muestra la [vista previa](arquitectura.md#vista-previa-de-montajes), también con un volumen compartido. El [formateo](#formatear) es la segunda e [instalar Samba](#instalar-samba), la tercera. La cuarta es [gestionar lo instalado](#gestionar-samba) , la quinta, [cambiar los ajustes del equipo](#ajustes-del-equipo) y la sexta, [actualizar Confitura](#actualizar-confitura).
 
 Quedan fuera la ejecución de scripts de Confiraspa, los comandos libres y la edición de `.env`.
 
@@ -51,6 +51,8 @@ Este aislamiento limita los errores, pero **no contiene a un atacante que contro
 El ejecutor no puede distinguir una petición del propietario de otra fabricada por un panel comprometido. Podría reasignar volúmenes ext4 no protegidos o retirar montajes de Confitura. No podría elegir rutas, opciones de montaje ni comandos. Tampoco formatear un disco con contenido reconocible: eso se reserva para SSH.
 
 También podría instalar Samba o cambiar su contraseña y, con ella, leer y modificar Biblioteca desde la red. Podría también detenerlo, actualizarlo o desinstalarlo. No podría elegir otro paquete, otra carpeta ni otra configuración, ni borrar sus datos.
+
+También podría actualizar Confitura, pero solo a una versión firmada y más nueva que la instalada.
 
 ## Protocolo
 
@@ -300,6 +302,30 @@ Una copia en casa no protege de un robo o un incendio. Las copias en la nube sig
 - El ejecutor no gana permisos: systemd hace el cambio y `/etc` ya era accesible para sustituir `fstab`.
 - **cloud-init.** Si la tarjeta se preparó con `manage_etc_hosts: true`, cloud-init puede volver a escribir `/etc/hosts` con el nombre antiguo al reiniciar. El nombre del equipo no cambia, pero `sudo` puede avisar de que no lo resuelve. No se ha probado en una placa.
 
+## Actualizar Confitura
+
+`update.check` busca versiones en las releases de GitHub y `update.install` recibe `{"version": "0.1.0-beta.2"}`. El ejecutor no tiene red y no puede sustituirse a sí mismo, así que entrega el trabajo a `confitura-update.service`. [Cómo se publica una versión](publicar.md).
+
+| Paso | Qué hace |
+| --- | --- |
+| `check` | Exige una versión más nueva que la instalada y 200 MB libres |
+| `download` | Descarga por HTTPS el paquete y su firma, con un tamaño máximo |
+| `verify` | Comprueba la firma ECDSA con la clave de la versión instalada, extrae solo archivos corrientes y confirma que dentro va la versión pedida |
+| `save` | Detiene Confitura, toma los bloqueos y copia programa, unidades, `/etc/confitura` y las bases de datos del panel y del historial |
+| `install` | Ejecuta el instalador del paquete con `--actualizar` |
+| `start` | Espera tres respuestas seguidas del panel y del ejecutor |
+
+Las aplicaciones, los discos y `fstab` no se tocan. Al terminar hay que volver a entrar en el panel.
+
+- **El ejecutor se detiene a mitad.** Al arrancar, el nuevo encuentra el trabajo en marcha, espera a que la unidad suelte el bloqueo y lee el resultado.
+- **Antes de `save`**, un fallo no cambia nada ni detiene Confitura. **Después**, se devuelve la copia y se comprueba que la versión anterior responde.
+- **Si se va la luz**, `confitura-recover.service` restaura la copia al arrancar, antes que el panel y el ejecutor. Esa unidad solo existe durante el cambio y ejecuta una copia del código guardada antes de empezar: no depende de los archivos a medio escribir. La misma recuperación actúa si la unidad se detiene o agota sus 30 minutos, y arranca lo que se había parado.
+- **Si la propia recuperación falla**, la copia se conserva y se reintenta en el siguiente arranque. No se admite otra actualización hasta entonces. Repetir el instalador a mano la intenta primero y, si no puede, instala encima.
+- **El certificado se conserva** mientras no haya caducado, aunque la IP haya cambiado. Si ha caducado se crea otro y hay que comprobar la huella nueva por SSH.
+- **Una versión antigua se rechaza** aunque esté firmada. Volver a una versión anterior a mano exige repetir la instalación por SSH.
+- **Lo que no detecta.** Una versión que responde pero funciona mal se da por buena. La copia se borra al terminar.
+- GitHub ve la dirección IP de la Raspberry al buscar y al descargar. Confitura no busca por su cuenta: solo cuando se pide.
+
 ## Pruebas
 
 | Nivel | Qué comprueba |
@@ -319,6 +345,8 @@ El [laboratorio](../lab/README.md) cubre todos los casos de QEMU de la tabla con
 | Formatear un disco con datos | Solo discos sin contenido reconocible, lectura directa antes de escribir y confirmación con serie y contraseña |
 | Error en el código con privilegios | Pocas operaciones declaradas, biblioteca estándar, argumentos en lista y sin shell |
 | Instalar paquetes desde el panel | Lista fija, repositorios del equipo, unidad propia y cancelación si hay que quitar algo |
+| Paquete de Confitura manipulado | Firma comprobada con la clave de la versión instalada antes de abrirlo |
+| Versión nueva que no arranca o corte a mitad | Copia previa, comprobación del panel y del ejecutor, y recuperación automática también al arrancar |
 | Acceso a Biblioteca desde la red | Contraseña obligatoria y distinta de la del panel, solo redes privadas |
 | Conflicto con Confiraspa | Bloqueo compartido y rechazo de rutas o volúmenes que ya gestione |
 | Quitar Confitura deja montajes activos | El bloque de `fstab` está delimitado y funciona sin Confitura. La retirada manual se documentará |

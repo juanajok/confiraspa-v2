@@ -32,6 +32,7 @@ Muestra en JSON las lecturas del sistema y los contadores de CPU. Lee la máquin
 
 ## Orientarse en el repositorio
 
+- [Publicar una versión](docs/publicar.md)
 - [Hoja de ruta de Confitura 0.1.0](docs/hoja-de-ruta.md)
 - [Arquitectura y próximos pasos](docs/arquitectura.md)
 - [Manual de Confiraspa v1.1.0](docs/confiraspa/README.md) y [release](https://github.com/juanajok/confiraspa-v2/releases/tag/v1.1.0). El instalador Bash modifica el sistema y no instala Horizonte.
@@ -56,7 +57,7 @@ node --check web/demo.js
 node --check web/panel.js
 node tests/test_panel.js
 bash deploy/install.sh --dry-run
-systemd-analyze verify deploy/confitura.service deploy/confitura-executor.{service,socket} deploy/confitura-app.service
+systemd-analyze verify deploy/confitura.service deploy/confitura-executor.{service,socket} deploy/confitura-{app,update}.service
 bash tests/test_forge_manifest.sh
 ```
 

@@ -15,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, "/opt/confitura")
 from confitura.client import call as execute  # noqa: E402
 from samba import Samba  # noqa: E402
+from update import Updates  # noqa: E402
 
 stage = sys.argv[1]
 origin = "https://127.0.0.1:8443"
@@ -563,8 +564,10 @@ call("/api/v1/catalog/plan", {"apps": [], "backup": False}, 401)
 call("/api/v1/apps/plan", {"app": "samba"}, 401)
 call("/api/v1/apps/install", {"app": "samba"}, 401)
 call("/api/v1/apps/manage", {"app": "samba"}, 401)
-for path in ("wizard", "settings"):
-    call("/api/v1/" + path, expected=401)
+call("/api/v1/update", expected=401)
+for path in ("wizard", "settings", "update/check", "update/install"):
+    if not path.startswith("update/"):
+        call("/api/v1/" + path, expected=401)
     call("/api/v1/" + path, {}, 401)
 if stage != "repeat":
     # El arranque de ensayo omite el disparo inicial de udev, que publica los UUID.
@@ -572,6 +575,23 @@ if stage != "repeat":
     subprocess.run(["udevadm", "settle"], check=True)
 session = json.loads(call("/api/v1/auth/session"))
 password = Path("/lab/password")
+if stage in ("update", "recovered"):
+    # Solo la actualización: el resto lo prueba el ensayo completo.
+    updates = Updates(call, answer, lambda: call("/api/v1/auth/login", {"password": password.read_text()}))
+    if stage == "update":
+        code = re.search(r"minutos: ([a-f0-9-]+)", Path("/run/install.log").read_text())[1]
+        password.write_text(secrets.token_hex(18))
+        call("/api/v1/auth/setup", {"code": code, "password": password.read_text()})
+        wizard(NEW_WIZARD, HALF_WIZARD)
+        updates.run()
+    else:
+        updates.login()
+        updates.recovered()
+        wizard(HALF_WIZARD)
+    print("LAB_OK", stage, json.loads(call("/api/v1/system"))["memory"]["total_bytes"] // 1024, "KiB")
+    if stage == "update":
+        updates.cut()
+    sys.exit()
 if stage == "setup":
     assert session["setup"]
     code = re.search(r"minutos: ([a-f0-9-]+)", Path("/run/install.log").read_text())[1]
@@ -665,7 +685,7 @@ assert data["swap"] is not None and data["zram"] is not None
 assert isinstance(data["interfaces"], list), data["interfaces"]
 assert data["services"].get("confitura.service") == "active", data["services"]
 print("LAB_MONITOR", data["services"], data["alerts"])
-if stage == "setup" and "systemd.unit=confitura-lab.service" in Path("/proc/cmdline").read_text():
+if stage == "setup" and "systemd.unit=lab-confitura.service" in Path("/proc/cmdline").read_text():
     # La interfaz solo existe en el invitado y carece de salida al exterior.
     if subprocess.run(["ip", "link", "add", "lab0", "type", "dummy"]).returncode == 0:
         subprocess.run(["ip", "addr", "add", "192.0.2.1/24", "dev", "lab0"], check=True)

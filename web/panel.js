@@ -33,6 +33,7 @@ function showForm(first) {
   wizard = step = null;
   layout();
   clearSettings();
+  clearVersion();
   ui.estado.hidden = ui.salir.hidden = ui.acciones.hidden = true;
   ui.acceso.hidden = false;
   ui.alta.hidden = !first;
@@ -99,6 +100,7 @@ function clearActionNotices() {
   notice('', ui.avisoCopias);
   notice('', ui.avisoApps);
   notice('', ui.avisoAjustes);
+  notice('', ui.avisoVersion);
   notice('', ui.avisoGuia);
   notice('', ui.avisoSalir);
 }
@@ -354,6 +356,10 @@ async function refresh() {
   diagnose(data);
   if (jobId) await followJob();
   if (copyJobId) await followCopy();
+  if (restarted) {
+    await readVersion();
+    restarted = false;
+  }
   if (!wizard) {
     wizard = await api('wizard');
     step = hashStep() || (wizard.done ? null : wizard.step);
@@ -513,6 +519,7 @@ function showJob(job) {
   jobId = job.state === 'running' ? job.id : null;
   if (isAppJob(job)) return showAppJob(job);
   if (isSettingsJob(job)) return showSettingsJob(job);
+  if (isVersionJob(job)) return showVersionJob(job);
   notice('', ui.avisoDiscos);
   if (jobId) ui.trabajo.textContent = (steps[job.step] || 'Empezando') + '…';
   else if (job.state === 'succeeded') ui.trabajo.textContent =
@@ -536,6 +543,7 @@ async function afterJob(job) {
     if (job.state === 'succeeded') await readSettings();
     return;
   }
+  if (isVersionJob(job)) return readVersion();
   if (!isAppJob(job)) return readDisks();
   if (ui.catalogo.hidden) return;
   await readCatalog();
@@ -1127,6 +1135,84 @@ async function saveSettings() {
   await watchJob(job);
 }
 
+// Versión de Confitura. Al instalar otra, el panel se reinicia y cierra la sesión.
+let newVersion = null;
+let sentVersion = null;
+let updating = false;
+let restarted = sessionStorage.getItem('reinicio') !== null;
+const versionSteps = {check: 'Revisando', download: 'Descargando', verify: 'Comprobando la firma',
+  // Desde aquí el ejecutor se reinicia y no hay más pasos hasta el resultado.
+  save: 'Instalando la versión nueva y comprobando que responde'};
+const versionFailures = {
+  offline: 'No se ha podido consultar si hay versiones nuevas. Comprueba la conexión a internet.',
+  no_key: 'Esta copia de Confitura no lleva la clave con la que se comprueban las versiones.',
+  not_newer: 'Esa versión no es más nueva que la instalada.',
+  unfinished: 'La actualización anterior quedó a medias.',
+  no_space: 'No hay espacio suficiente en el disco del sistema. Hacen falta 200 MB libres.',
+  download_failed: 'No se ha podido descargar la versión nueva.',
+  untrusted: 'La firma del paquete no es válida. No se ha instalado.',
+  bad_package: 'El paquete está incompleto o no corresponde a esa versión.',
+  busy: 'Hay otra instalación en curso.',
+  stop_failed: 'No se ha podido detener Confitura para actualizarla.',
+  save_failed: 'No se ha podido guardar una copia de la versión instalada.',
+  install_failed: 'La versión nueva no se ha podido instalar.',
+  unhealthy: 'La versión nueva no responde.',
+  interrupted: 'La actualización se interrumpió, por ejemplo por un corte de luz.'};
+const versionRecoveries = {not_needed: 'No se ha cambiado nada.',
+  restored: 'Se ha recuperado la versión anterior, con tu configuración.',
+  manual: 'Reinicia la Raspberry. Si sigue fallando, repite la instalación por SSH.'};
+const isVersionJob = job => job.operation.startsWith('update.');
+
+function clearVersion() {
+  newVersion = sentVersion = null;
+  updating = false;
+  ui.datosVersion.hidden = ui.instalarVersion.hidden = true;
+  ui.trabajoVersion.textContent = '';
+}
+
+async function readVersion() {
+  const {version, enabled, available, size: bytes, checked_at} = await api('update');
+  newVersion = available;
+  ui.versiones.replaceChildren();
+  row(ui.versiones, 'Instalada', version || 'Sin datos');
+  row(ui.versiones, 'Última consulta', checked_at ? new Date(checked_at * 1000).toLocaleString('es') : 'Todavía no se ha consultado');
+  if (checked_at) row(ui.versiones, 'Disponible', available ? available + ' · ' + size(bytes) : 'Ninguna más nueva');
+  ui.versionDetalle.textContent = !enabled ? versionFailures.no_key + ' Para actualizar, repite la instalación por SSH.'
+    : available ? 'El panel dejará de responder un momento y tendrás que volver a entrar. Tus ajustes, discos y aplicaciones no cambian. Si algo falla, vuelve la versión anterior.' : '';
+  ui.buscarVersion.hidden = !enabled;
+  ui.instalarVersion.hidden = !enabled || !available;
+  ui.instalarVersion.textContent = 'Actualizar a ' + available;
+  ui.datosVersion.hidden = false;
+  const {jobs} = await api('jobs');
+  const last = jobs.find(isVersionJob);
+  if (last && !jobId) showVersionJob(last);
+}
+
+function showVersionJob(job) {
+  jobId = job.state === 'running' ? job.id : null;
+  notice('', ui.avisoVersion);
+  const install = job.operation === 'update.install';
+  updating = install && jobId !== null;
+  // Al volver a entrar, también tras recargar a mano, se muestra el resultado.
+  if (updating) sessionStorage.setItem('reinicio', '1');
+  else sessionStorage.removeItem('reinicio');
+  const when = job.finished_at && new Date(job.finished_at * 1000).toLocaleString('es');
+  if (jobId) ui.trabajoVersion.textContent = (install ? versionSteps[job.step] || 'Empezando' : 'Consultando las versiones publicadas') +
+    '…' + (install ? '\nNo apagues la Raspberry.' : '');
+  else if (job.state === 'succeeded') ui.trabajoVersion.textContent = install
+    ? 'Confitura se ha actualizado a ' + job.summary.version + ' · ' + when : '';
+  else ui.trabajoVersion.textContent = (install ? 'La actualización ha fallado' : 'La consulta ha fallado') + ' · ' + when +
+    '\n' + (versionFailures[job.error] || 'Error interno.') + '\n' + versionRecoveries[job.recovery];
+}
+
+async function changeVersion(version) {
+  // Repetir la petición tras un corte de red devuelve el mismo trabajo.
+  if (!sentVersion || sentVersion.version !== version) sentVersion = {version, request_id: crypto.randomUUID()};
+  const {job} = await api(version ? 'update/install' : 'update/check', version ? sentVersion : {request_id: sentVersion.request_id});
+  sentVersion = null;
+  await watchJob(job);
+}
+
 // Asistente de primer arranque: muestra de una en una las secciones del panel. El avance se
 // guarda en la Raspberry y cada paso tiene su dirección, para poder recargar o volver atrás.
 let wizard = null;
@@ -1148,6 +1234,7 @@ function layout() {
   const on = step !== null;
   ui.guia.hidden = ui.guiaPie.hidden = !on;
   ui.lecturas.hidden = ui.historialCaja.hidden = ui.abrirAsistente.hidden = on;
+  ui.confitura.hidden = on;
   ui.ajustes.hidden = on && step !== 'ajustes';
   ui.almacen.hidden = on && step !== 'discos';
   ui.aplicaciones.hidden = on && step !== 'aplicaciones' && step !== 'revision';
@@ -1259,23 +1346,27 @@ function leaveWizard() {
 async function start() {
   const session = await api('auth/session');
   if (session.authenticated) await refresh();
-  else showForm(session.setup);
+  else {
+    showForm(session.setup);
+    if (restarted) ui.detalle.textContent = 'Confitura se ha reiniciado. Entra otra vez para ver el resultado de la actualización.';
+  }
 }
 
 const diskActions = ['discos', 'previsualizar', 'aplicar', 'revisarFormateo', 'formatear'];
 const copyActions = ['copias', 'programarCopias', 'copiar', 'comprobar'];
 const appActions = ['catalogo', 'revisarApps', 'revisarInstalacion', 'instalar', 'gestionar'];
 const settingActions = ['ajustes', 'ajustar'];
+const versionActions = ['version', 'buscarVersion', 'instalarVersion'];
 const wizardActions = ['paso', 'terminar'];
 // Cambios en curso: solo se puede salir.
-const exclusive = ['aplicar', 'formatear', 'instalar', 'gestionar', 'ajustar', 'programarCopias', 'copiar', 'comprobar'];
+const exclusive = ['aplicar', 'formatear', 'instalar', 'gestionar', 'ajustar', 'programarCopias', 'copiar', 'comprobar', 'buscarVersion', 'instalarVersion'];
 
 function lockButtons(value) {
   for (const id of ['cancelarFormateo', 'previsualizar', 'consultarDiscos', 'actualizar',
     'consultarCopias', 'guardarCopias', 'copiarAhora', 'comprobarCopia',
     'consultarCatalogo', 'revisarApps', 'instalarApp', 'cancelarInstalacion',
     'desinstalar', 'cancelarRetirada', 'consultarAjustes', 'guardarAjustes', 'abrirAsistente',
-    'anterior', 'siguiente', 'saltar']) ui[id].disabled = value;
+    'consultarVersion', 'buscarVersion', 'instalarVersion', 'anterior', 'siguiente', 'saltar']) ui[id].disabled = value;
   for (const button of installButtons) button.disabled = value;
   if (!value) lockCopies();
   for (const button of formatButtons) button.disabled = value;
@@ -1293,6 +1384,7 @@ function explain(kind, status) {
     return status ? 'La Raspberry ha respondido con un error. Vuelve a intentarlo.'
       : 'La Raspberry no responde. Comprueba que está encendida y vuelve a intentarlo.';
   }
+  if (updating && status !== 409) return 'Confitura se está reiniciando con la versión nueva. Puede tardar un par de minutos. No apagues la Raspberry.';
   if (kind === 'aplicar' && pending) {
     if (status === 409) return 'Hay otro cambio o una instalación en curso. No se ha aplicado nada.';
     return (status ? 'La Raspberry no ha confirmado el cambio.' : 'Se ha perdido la conexión al enviar el cambio.') +
@@ -1334,6 +1426,11 @@ function explain(kind, status) {
     return (status ? 'La Raspberry no ha confirmado el cambio.' : 'Se ha perdido la conexión al enviar el cambio.') +
       ' Puedes volver a intentarlo: no se hará dos veces.';
   }
+  if (versionActions.includes(kind) && sentVersion) {
+    if (status === 409) return 'Hay otro cambio o una instalación en curso. No se ha cambiado nada.';
+    return (status ? 'La Raspberry no ha confirmado la petición.' : 'Se ha perdido la conexión al enviar la petición.') +
+      ' Puedes volver a pulsar el botón: no se hará dos veces.';
+  }
   if (exclusive.includes(kind) && jobId) return 'No se ha podido comprobar cómo va el cambio. Se volverá a intentar solo.';
   if (diskActions.includes(kind)) {
     return status ? 'La Raspberry no ha podido completar la consulta de los discos. Vuelve a intentarlo.'
@@ -1345,6 +1442,10 @@ function explain(kind, status) {
   }
   if (settingActions.includes(kind)) {
     return status ? 'La Raspberry no ha podido leer los ajustes. Vuelve a intentarlo.'
+      : 'No hay conexión con la Raspberry. Vuelve a intentarlo.';
+  }
+  if (versionActions.includes(kind)) {
+    return status ? 'La Raspberry no ha podido leer la versión. Vuelve a intentarlo.'
       : 'No hay conexión con la Raspberry. Vuelve a intentarlo.';
   }
   if (kind === 'paso') {
@@ -1371,6 +1472,10 @@ function failed(kind, status) {
       : 'La cuenta ya está creada. Inicia sesión con tu contraseña.');
   }
   if (status === 401 && kind !== 'entrar' && kind !== 'salir') {
+    if (updating) {
+      // El panel nuevo puede traer otra página.
+      return location.reload();
+    }
     showForm(false);
     return notice('Tu sesión ha caducado.');
   }
@@ -1387,6 +1492,7 @@ function failed(kind, status) {
     : copyActions.includes(kind) ? ui.avisoCopias
     : appActions.includes(kind) ? ui.avisoApps
     : settingActions.includes(kind) ? ui.avisoAjustes
+    : versionActions.includes(kind) ? ui.avisoVersion
     : wizardActions.includes(kind) ? ui.avisoGuia : ui.aviso);
 }
 
@@ -1494,6 +1600,9 @@ ui.siguiente.onclick = advance;
 ui.saltar.onclick = leaveWizard;
 window.onhashchange = navigate;
 ui.consultarCatalogo.onclick = () => run(readCatalog, 'catalogo');
+ui.consultarVersion.onclick = () => run(readVersion, 'version');
+ui.buscarVersion.onclick = () => run(() => changeVersion(null), 'buscarVersion');
+ui.instalarVersion.onclick = () => run(() => changeVersion(newVersion), 'instalarVersion');
 ui.instalacion.onsubmit = event => {
   event.preventDefault();
   return run(installApp, 'instalar');
