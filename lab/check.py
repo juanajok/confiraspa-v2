@@ -393,6 +393,52 @@ def check_after_cut(roles):
     print("LAB_APPLY reconnected")
 
 
+NAME, ZONE = "servidor-lab", "Europe/Madrid"
+
+
+def check_settings():
+    """El ejecutor cambia el nombre y la zona con los permisos de su unidad."""
+    before = json.loads(call("/api/v1/settings"))
+    assert before["hostname"] == "raspberrypi" and ZONE in before["zones"], before
+    for bad in ({"hostname": "a b"}, {"timezone": "Europe/Nada"}):
+        call("/api/v1/settings", {"hostname": NAME, "timezone": ZONE, "request_id": str(uuid.uuid4()), **bad}, 400)
+    body = {"hostname": NAME, "timezone": ZONE, "request_id": str(uuid.uuid4())}
+    job = follow(json.loads(call("/api/v1/settings", body, 202))["job"]["id"])
+    assert outcome(job) == ("succeeded", None, "not_needed"), job
+    # Repetirlo desde la terminal repara lo que falte. Sin opciones solo consulta.
+    hosts = Path("/etc/hosts")
+    hosts.write_text(hosts.read_text().replace(NAME, "otro"))
+    subprocess.run(["/usr/local/bin/confitura", "ajustes", "--nombre", NAME], check=True)
+    assert "otro" in hosts.read_text()
+    hosts.write_text(hosts.read_text().replace(" otro", ""))
+    count = len(json.loads(call("/api/v1/jobs"))["jobs"])
+    assert ZONE in subprocess.check_output(["/usr/local/bin/confitura", "ajustes"], text=True)
+    assert len(json.loads(call("/api/v1/jobs"))["jobs"]) == count
+    print("LAB_SETTINGS changed")
+
+
+def check_named():
+    hosts = Path("/etc/hosts")
+    assert hosts.read_text().count(NAME) == 1 and "raspberrypi" not in hosts.read_text(), hosts.read_text()
+    assert hosts.stat().st_mode & 0o777 == 0o644 and hosts.stat().st_uid == 0
+    assert "127.0.1.1" in subprocess.check_output(["getent", "ahostsv4", NAME], text=True)
+    assert os.uname().nodename == NAME == json.loads(call("/api/v1/system"))["hostname"]
+    assert os.readlink("/etc/localtime").endswith("/" + ZONE)
+    assert {key: value for key, value in json.loads(call("/api/v1/settings")).items() if key != "zones"} == {
+        "hostname": NAME, "timezone": ZONE}
+
+
+NEW_WIZARD = {"step": "ajustes", "apps": [], "backup": False, "done": False}
+HALF_WIZARD = {"step": "revision", "apps": ["samba"], "backup": False, "done": False}
+DONE_WIZARD = {**HALF_WIZARD, "done": True}
+
+
+def wizard(expected, save=None):
+    assert json.loads(call("/api/v1/wizard")) == expected
+    if save:
+        assert json.loads(call("/api/v1/wizard", save)) == save
+
+
 for attempt in range(60):
     try:
         assert b"panel.js" in call("/")
@@ -415,6 +461,9 @@ call("/api/v1/catalog/plan", {"apps": [], "backup": False}, 401)
 call("/api/v1/apps/plan", {"app": "samba"}, 401)
 call("/api/v1/apps/install", {"app": "samba"}, 401)
 call("/api/v1/apps/manage", {"app": "samba"}, 401)
+for path in ("wizard", "settings"):
+    call("/api/v1/" + path, expected=401)
+    call("/api/v1/" + path, {}, 401)
 if stage != "repeat":
     # El arranque de ensayo omite el disparo inicial de udev, que publica los UUID.
     subprocess.run(["udevadm", "trigger", "--subsystem-match=block", "--action=add"], check=True)
@@ -489,6 +538,16 @@ expected = "ready" if extra else "missing"
 assert [role["state"] for role in needed["roles"]] == [expected] * 2, needed
 assert "Transmission" in subprocess.check_output(["/usr/local/bin/confitura", "aplicaciones", "sonarr"], text=True)
 print("LAB_CATALOG", len(offer["apps"]), "apps")
+# El asistente empieza con la cuenta y conserva el avance al reinstalar y al reiniciar.
+if stage == "setup":
+    wizard(NEW_WIZARD, HALF_WIZARD)
+    check_settings()
+elif stage == "repeat":
+    wizard(HALF_WIZARD)
+elif stage == "reboot":
+    wizard(DONE_WIZARD)
+check_named()
+print("LAB_WIZARD", stage)
 if extra and stage == "setup":
     Samba(call, follow, outcome, request_change).setup()
 elif extra and stage == "repeat":
@@ -533,6 +592,7 @@ if stage == "repeat":
     call("/api/v1/auth/login", {"password": password.read_text()}, 409)
     password.write_text(secrets.token_hex(18))
     call("/api/v1/auth/setup", {"code": code, "password": password.read_text()})
+    wizard(HALF_WIZARD, DONE_WIZARD)
     print("LAB_RESET")
 call("/api/v1/auth/logout", {})
 call("/api/v1/system", expected=401)

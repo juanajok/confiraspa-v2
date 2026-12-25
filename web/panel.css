@@ -68,14 +68,22 @@ details :is(th,td){border-bottom:1px solid var(--regla);padding:6px}
 .campos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:18px;margin-block:18px}
 .campos .campo{min-width:0;margin:0;align-content:start}
 .campos select{color:var(--tinta);font-family:inherit}
-#funciones,#formateo{padding-bottom:36px}
+#guia{padding-top:24px}
+#guiaTitulo:focus,#titulo:focus{outline:0}
+.pasos{display:flex;flex-wrap:wrap;gap:8px 24px;list-style:none;padding:0;margin:18px 0}
+.pasos a{display:block;padding:10px 0;color:var(--tinta-2)}
+.pasos [aria-current]{color:var(--tinta);font-weight:600;text-decoration:none;border-bottom:3px solid var(--accion)}
+#guiaPie{border-top:2px solid var(--tinta);padding-block:24px 48px}
+#guiaPie .btn{margin:0 12px 12px 0}
+#eleccion>.btn,#ajustes .btn{margin-top:6px}
+#funciones,#formateo,#datosAjustes{padding-bottom:36px}
 #instalacionAviso{color:var(--aviso)}
 :is(#formateo,#instalacion,#retirada,#planApps) .btn{margin-right:12px}
 :is(#retirada,#planApps) .btn{margin-top:12px}
 #formateoDisco{white-space:pre-line;font-family:var(--f-dato)}
-#resumenPlan,#trabajo,#trabajoApps,#instalacionDetalle,#instalacionAviso{white-space:pre-line}
+#resumenPlan,#trabajo,#trabajoApps,#trabajoAjustes,#instalacionDetalle,#instalacionAviso{white-space:pre-line}
 /* Queda a la vista en cualquier punto de la sección, sea cual sea el botón pulsado. */
-:is(#avisoDiscos,#avisoApps):not(:empty){position:sticky;bottom:12px;padding:14px;border:2px solid var(--aviso);background:var(--plano);color:var(--aviso)}
+:is(#avisoDiscos,#avisoApps,#avisoAjustes,#avisoGuia):not(:empty){position:sticky;bottom:12px;padding:14px;border:2px solid var(--aviso);background:var(--plano);color:var(--aviso)}
 #cambios{overflow-x:auto;padding:14px;border:1px solid var(--regla);background:var(--plano);font:500 13px/1.7 var(--f-dato)}
 #catalogo fieldset{border:0;padding:0;margin:24px 0 0}
 #catalogo legend{font-weight:600;font-size:18px;padding:0}

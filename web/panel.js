@@ -30,6 +30,9 @@ async function api(path, body) {
 
 function showForm(first) {
   setup = first;
+  wizard = step = null;
+  layout();
+  clearSettings();
   ui.estado.hidden = ui.salir.hidden = ui.acciones.hidden = true;
   ui.acceso.hidden = false;
   ui.alta.hidden = !first;
@@ -93,6 +96,8 @@ function notice(text, place = ui.aviso) {
 function clearActionNotices() {
   notice('', ui.avisoDiscos);
   notice('', ui.avisoApps);
+  notice('', ui.avisoAjustes);
+  notice('', ui.avisoGuia);
   notice('', ui.avisoSalir);
 }
 
@@ -322,6 +327,16 @@ async function refresh() {
   metric('disco', data.root_disk?.used_bytes, data.root_disk?.total_bytes);
   diagnose(data);
   if (jobId) await followJob();
+  if (!wizard) {
+    wizard = await api('wizard');
+    step = hashStep() || (wizard.done ? null : wizard.step);
+    if (step) {
+      enterStep();
+      showAddress();  // Sin ella, «Atrás» saldría del asistente desde el paso siguiente.
+    }
+  }
+  // Un paso que no terminó de cargar se vuelve a intentar con cada lectura.
+  if (step && !stepReady) await loadStep();
 }
 
 const knownDisks = new Map();
@@ -332,6 +347,7 @@ const smartLabels = {unknown: 'Sin datos', unsupported: 'No compatible',
 const roles = ['library', 'downloads', 'backup'];
 let choices = new Map();
 let absent = {};
+let savedRoles = {};
 let pending = null;
 let jobId = null;
 let formatTarget = null;
@@ -433,9 +449,29 @@ function showAppJob(job) {
     '\n' + (appFailures[job.error] || 'Error interno.') + '\n' + appRecoveries[job.recovery];
 }
 
+const settingSteps = {check: 'Revisando', zone: 'Cambiando la zona horaria', hosts: 'Cambiando el nombre',
+  name: 'Cambiando el nombre', verify: 'Verificando', restore: 'Recuperando los ajustes anteriores'};
+const settingFailures = {
+  zone_failed: 'No se ha podido cambiar la zona horaria.',
+  hosts_failed: 'No se ha podido cambiar /etc/hosts.',
+  name_failed: 'No se ha podido cambiar el nombre.'};
+const settingRecoveries = {restored: 'Se han recuperado los ajustes anteriores.',
+  not_needed: 'No se ha cambiado nada.', manual: 'Los ajustes pueden haber quedado a medias. Repite el cambio.'};
+const isSettingsJob = job => job.operation === 'system.settings';
+
+function showSettingsJob(job) {
+  notice('', ui.avisoAjustes);
+  const when = job.finished_at && new Date(job.finished_at * 1000).toLocaleString('es');
+  if (jobId) ui.trabajoAjustes.textContent = (settingSteps[job.step] || 'Empezando') + '…';
+  else if (job.state === 'succeeded') ui.trabajoAjustes.textContent = 'Ajustes guardados · ' + when;
+  else ui.trabajoAjustes.textContent = 'Los ajustes no se han guardado · ' + when +
+    '\n' + (settingFailures[job.error] || 'Error interno.') + '\n' + settingRecoveries[job.recovery];
+}
+
 function showJob(job) {
   jobId = job.state === 'running' ? job.id : null;
   if (isAppJob(job)) return showAppJob(job);
+  if (isSettingsJob(job)) return showSettingsJob(job);
   notice('', ui.avisoDiscos);
   if (jobId) ui.trabajo.textContent = (steps[job.step] || 'Empezando') + '…';
   else if (job.state === 'succeeded') ui.trabajo.textContent =
@@ -449,11 +485,16 @@ async function followJob() {
   const {job} = await api('jobs/' + jobId);
   showJob(job);
   if (jobId) return;
-  if (!isAppJob(job) && job.state === 'succeeded') edited.clear();
+  if (job.operation.startsWith('storage.') && job.state === 'succeeded') edited.clear();
   await afterJob(job);
 }
 
 async function afterJob(job) {
+  if (isSettingsJob(job)) {
+    // Tras un fallo se conserva lo escrito para poder repetirlo.
+    if (job.state === 'succeeded') await readSettings();
+    return;
+  }
   if (!isAppJob(job)) return readDisks();
   if (ui.catalogo.hidden) return;
   await readCatalog();
@@ -509,6 +550,7 @@ async function watchJob(job) {
 }
 
 function offerVolumes(disks, assigned) {
+  savedRoles = assigned;
   choices = new Map();
   for (const disk of disks) {
     for (const v of disk.volumes) {
@@ -713,8 +755,9 @@ function selectionChanged() {
 
 async function readCatalog() {
   const data = await api('catalog');
-  const chosen = chosenApps();
-  const copy = Boolean(localCopy?.checked);
+  // La primera vez se parte de lo que se eligió en el asistente.
+  const chosen = localCopy ? chosenApps() : wizard?.apps || [];
+  const copy = localCopy ? localCopy.checked : Boolean(wizard?.backup);
   clearCatalog();
   profiles = data.profiles;
   for (const profile of profiles) {
@@ -820,11 +863,13 @@ async function previewApps() {
   const {apps, roles, kept, backup} = await api('catalog/plan', {apps: chosenApps(), backup: localCopy.checked});
   const fresh = apps.filter(app => !app.installed);
   const added = apps.filter(app => app.required_by.length);
+  const later = fresh.filter(app => !app.status);
   ui.resumenApps.textContent = [
     'Vista previa. No se ha cambiado nada.',
     fresh.length ? 'Se instalarían: ' + fresh.map(app => app.name).join(', ')
       : apps.length ? 'Ya está todo instalado.' : 'Solo Confitura. No se instalaría ninguna aplicación.',
     ...added.map(app => 'Se añade ' + app.name + ' porque hace falta para ' + app.required_by.join(', ') + '.'),
+    later.length && 'Confitura todavía no puede instalar: ' + later.map(app => app.name).join(', ') + '.',
     kept.length && 'Se conservan sin cambios: ' + kept.join(', ') + '. Quitar la marca no desinstala nada.',
     backup && 'La copia local todavía no se programa desde Confitura.'
   ].filter(Boolean).join('\n');
@@ -888,6 +933,187 @@ async function previewApps() {
   ui.planApps.hidden = !apps.length && !roles.length;
 }
 
+// Ajustes del equipo.
+let savedSettings = null;
+let sentSettings = null;
+let zoneOffered = false;
+
+function clearSettings() {
+  savedSettings = sentSettings = null;
+  zoneOffered = false;
+  ui.datosAjustes.hidden = true;
+  ui.nombre.value = ui.zona.value = '';
+  ui.zona.replaceChildren();
+  ui.zonaAyuda.textContent = ui.trabajoAjustes.textContent = '';
+}
+
+async function readSettings() {
+  const {zones, ...saved} = await api('settings');
+  savedSettings = saved;
+  ui.zona.replaceChildren();
+  for (const zone of zones) {
+    const option = document.createElement('option');
+    option.value = option.textContent = zone;
+    ui.zona.append(option);
+  }
+  ui.nombre.value = saved.hostname || '';
+  ui.zona.value = saved.timezone || '';
+  ui.zonaAyuda.textContent = '';
+  // En el primer arranque se propone la zona de quien lo está configurando.
+  const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (step && !wizard.done && !zoneOffered && local !== saved.timezone && zones.includes(local)) {
+    ui.zona.value = local;
+    ui.zonaAyuda.textContent = 'Es la de este dispositivo. La Raspberry usa ahora ' + (saved.timezone || 'otra') + '.';
+  }
+  zoneOffered = true;
+  ui.datosAjustes.hidden = false;
+}
+
+function settingsChanged() {
+  return savedSettings !== null && (ui.nombre.value.trim() !== (savedSettings.hostname || '') ||
+    ui.zona.value !== (savedSettings.timezone || ''));
+}
+
+async function saveSettings() {
+  const hostname = ui.nombre.value.trim();
+  const timezone = ui.zona.value;
+  // Repetir la petición tras un corte de red devuelve el mismo trabajo.
+  if (sentSettings?.hostname !== hostname || sentSettings.timezone !== timezone) {
+    sentSettings = {hostname, timezone, request_id: crypto.randomUUID()};
+  }
+  const {job} = await api('settings', sentSettings);
+  sentSettings = null;
+  await watchJob(job);
+}
+
+// Asistente de primer arranque: muestra de una en una las secciones del panel. El avance se
+// guarda en la Raspberry y cada paso tiene su dirección, para poder recargar o volver atrás.
+let wizard = null;
+let step = null;
+let stepReady = false;
+const wizardSteps = {
+  ajustes: ['Ajustes', 'Pon nombre a tu servidor y elige su hora. Todos los pasos son opcionales: puedes saltar el asistente y empezar solo con Confitura.'],
+  discos: ['Discos', 'Elige qué disco guardará cada cosa. Si todavía no has conectado ninguno, sigue adelante.'],
+  aplicaciones: ['Aplicaciones', 'Elige un perfil o marca lo que quieras. Aquí no se instala nada todavía. Sin ninguna marca tendrás solo Confitura.'],
+  revision: ['Revisión', 'Comprueba cómo ha quedado todo e instala lo que falte. También puedes hacerlo más tarde desde el panel.']};
+const stepIds = Object.keys(wizardSteps);
+
+function hashStep() {
+  const [, name] = location.hash.split('#asistente/');
+  return stepIds.includes(name) ? name : null;
+}
+
+function layout() {
+  const on = step !== null;
+  ui.guia.hidden = ui.guiaPie.hidden = !on;
+  ui.lecturas.hidden = ui.historialCaja.hidden = ui.abrirAsistente.hidden = on;
+  ui.ajustes.hidden = on && step !== 'ajustes';
+  ui.almacen.hidden = on && step !== 'discos';
+  ui.aplicaciones.hidden = on && step !== 'aplicaciones' && step !== 'revision';
+  ui.eleccion.hidden = step === 'revision';
+  ui.consultarAjustes.hidden = ui.consultarCatalogo.hidden = on;  // El paso ya los consulta.
+  ui.repaso.hidden = step !== 'revision';
+}
+
+function enterStep() {
+  stepReady = false;
+  layout();
+  const index = stepIds.indexOf(step);
+  ui.guiaTitulo.textContent = 'Paso ' + (index + 1) + ' de ' + stepIds.length + ' · ' + wizardSteps[step][0];
+  ui.guiaDetalle.textContent = wizardSteps[step][1];
+  ui.anterior.hidden = index === 0;
+  ui.siguiente.textContent = index === stepIds.length - 1 ? 'Terminar' : 'Continuar';
+  ui.saltar.hidden = index === stepIds.length - 1;
+  ui.pasos.replaceChildren();
+  for (const id of stepIds) {
+    const item = document.createElement('li');
+    const link = document.createElement('a');
+    link.href = '#asistente/' + id;
+    link.textContent = wizardSteps[id][0];
+    if (id === step) link.ariaCurrent = 'step';
+    item.append(link);
+    ui.pasos.append(item);
+  }
+}
+
+async function saveWizard(done) {
+  const next = {step: step || wizard.step, done,
+    apps: localCopy ? chosenApps() : wizard.apps, backup: localCopy ? localCopy.checked : wizard.backup};
+  if (JSON.stringify(next) !== JSON.stringify({step: wizard.step, done: wizard.done,
+    apps: wizard.apps, backup: wizard.backup})) wizard = await api('wizard', next);
+}
+
+async function loadStep() {
+  await saveWizard(wizard.done);
+  if (step === 'ajustes') await readSettings();
+  if (step === 'discos') await readDisks();
+  if (step === 'aplicaciones' || step === 'revision') await readCatalog();
+  if (step === 'revision') await review();
+  stepReady = true;
+}
+
+async function review() {
+  const {hostname, timezone} = await api('settings');
+  const {disks, assigned} = await api('storage');
+  ui.repasoDatos.replaceChildren();
+  row(ui.repasoDatos, 'Nombre', hostname || 'Sin datos');
+  row(ui.repasoDatos, 'Zona horaria', timezone || 'Sin datos');
+  const connected = new Set((disks || []).flatMap(disk => disk.volumes.map(volume => volume.uuid)));
+  for (const [role, name] of [['library', 'Biblioteca'], ['downloads', 'Descargas'], ['backup', 'Copias']]) {
+    row(ui.repasoDatos, 'Disco de ' + name, !disks ? roleStates.unknown : !assigned[role] ? 'Sin asignar'
+      : connected.has(assigned[role].uuid) ? roleStates.ready : roleStates.disconnected);
+  }
+  await previewApps();
+}
+
+// Cambia de paso con la dirección: así funcionan los botones del navegador.
+function navigate() {
+  if (ui.estado.hidden || !wizard) return;
+  const next = hashStep();
+  if (next === step) return;
+  if (task && exclusive.includes(task.kind)) return showAddress();
+  step = next;
+  if (!step) {
+    layout();
+    return;
+  }
+  enterStep();
+  ui.guiaTitulo.focus();
+  return run(loadStep, 'paso');
+}
+
+function showAddress() {
+  history.replaceState(null, '', step ? '#asistente/' + step : location.pathname);
+}
+
+async function advance() {
+  if (step === 'ajustes' && settingsChanged()) {
+    if (!ui.datosAjustes.reportValidity()) return;
+    await run(saveSettings, 'ajustar');
+    if (settingsChanged()) {
+      if (!jobId) notice('Los ajustes no se han guardado. Corrígelos, o sigue sin cambiarlos eligiendo «Discos» en la lista de pasos.', ui.avisoGuia);
+      return;
+    }
+  }
+  if (step === 'discos' && !ui.funciones.hidden && roles.some(role => ui[role].value !== (savedRoles[role]?.uuid || ''))) {
+    notice('Has elegido discos sin aplicar el cambio. Pulsa «Ver cambios» y después «Aplicar cambios», o déjalos como estaban.', ui.avisoGuia);
+    return;
+  }
+  const next = stepIds[stepIds.indexOf(step) + 1];
+  if (next) location.hash = '#asistente/' + next;
+  else await leaveWizard();
+}
+
+function leaveWizard() {
+  return run(async () => {
+    await saveWizard(true);
+    step = null;
+    layout();
+    showAddress();
+    ui.titulo.focus();
+  }, 'terminar');
+}
+
 async function start() {
   const session = await api('auth/session');
   if (session.authenticated) await refresh();
@@ -896,13 +1122,16 @@ async function start() {
 
 const diskActions = ['discos', 'previsualizar', 'aplicar', 'revisarFormateo', 'formatear'];
 const appActions = ['catalogo', 'revisarApps', 'revisarInstalacion', 'instalar', 'gestionar'];
+const settingActions = ['ajustes', 'ajustar'];
+const wizardActions = ['paso', 'terminar'];
 // Cambios en curso: solo se puede salir.
-const exclusive = ['aplicar', 'formatear', 'instalar', 'gestionar'];
+const exclusive = ['aplicar', 'formatear', 'instalar', 'gestionar', 'ajustar'];
 
 function lockButtons(value) {
   for (const id of ['cancelarFormateo', 'previsualizar', 'consultarDiscos', 'actualizar',
     'consultarCatalogo', 'revisarApps', 'instalarApp', 'cancelarInstalacion',
-    'desinstalar', 'cancelarRetirada']) ui[id].disabled = value;
+    'desinstalar', 'cancelarRetirada', 'consultarAjustes', 'guardarAjustes', 'abrirAsistente',
+    'anterior', 'siguiente', 'saltar']) ui[id].disabled = value;
   for (const button of installButtons) button.disabled = value;
   for (const button of formatButtons) button.disabled = value;
 }
@@ -943,6 +1172,12 @@ function explain(kind, status) {
     return (status ? 'La Raspberry no ha confirmado el cambio.' : 'Se ha perdido la conexión al enviar el cambio.') +
       ' Puedes volver a pulsar el botón: no se hará dos veces.';
   }
+  if (kind === 'ajustar' && sentSettings) {
+    if (status === 409) return 'Hay otro cambio o una instalación en curso. No se ha cambiado nada.';
+    if (status === 400) return 'Ese nombre no vale. Usa letras sin tilde, números y guiones, sin empezar ni acabar en guion. No puede tener solo números.';
+    return (status ? 'La Raspberry no ha confirmado el cambio.' : 'Se ha perdido la conexión al enviar el cambio.') +
+      ' Puedes volver a intentarlo: no se hará dos veces.';
+  }
   if (exclusive.includes(kind) && jobId) return 'No se ha podido comprobar cómo va el cambio. Se volverá a intentar solo.';
   if (diskActions.includes(kind)) {
     return status ? 'La Raspberry no ha podido completar la consulta de los discos. Vuelve a intentarlo.'
@@ -951,6 +1186,18 @@ function explain(kind, status) {
   if (appActions.includes(kind)) {
     return status ? 'La Raspberry no ha podido consultar las aplicaciones. Vuelve a intentarlo.'
       : 'No hay conexión con la Raspberry. Vuelve a intentarlo.';
+  }
+  if (settingActions.includes(kind)) {
+    return status ? 'La Raspberry no ha podido leer los ajustes. Vuelve a intentarlo.'
+      : 'No hay conexión con la Raspberry. Vuelve a intentarlo.';
+  }
+  if (kind === 'paso') {
+    return (status ? 'La Raspberry no ha podido cargar este paso.' : 'No hay conexión con la Raspberry.') +
+      ' Se volverá a intentar solo.';
+  }
+  if (kind === 'terminar') {
+    return (status ? 'La Raspberry no ha podido guardar el avance.' : 'No hay conexión con la Raspberry.') +
+      ' Vuelve a intentarlo.';
   }
   if (ui.estado.hidden) {
     return status ? 'La Raspberry responde, pero el panel aún no está listo. Se volverá a intentar solo.'
@@ -981,17 +1228,21 @@ function failed(kind, status) {
   }
   notice(explain(kind, status), kind === 'salir' ? ui.avisoSalir
     : diskActions.includes(kind) ? ui.avisoDiscos
-    : appActions.includes(kind) ? ui.avisoApps : ui.aviso);
+    : appActions.includes(kind) ? ui.avisoApps
+    : settingActions.includes(kind) ? ui.avisoAjustes
+    : wizardActions.includes(kind) ? ui.avisoGuia : ui.aviso);
 }
 
 // kind: auto (temporizador), leer (Actualizar), entrar, salir o una de diskActions o appActions.
 async function run(action, kind) {
   if (task) {
-    if (kind === 'auto' || kind === task.kind || task.kind === 'entrar' || task.kind === 'salir') return;
+    if (kind === 'auto' || (kind === task.kind && kind !== 'paso') || task.kind === 'entrar' || task.kind === 'salir') return;
     if (exclusive.includes(task.kind) && kind !== 'salir') return;
     task.controller.abort();
   }
   const own = task = {kind, controller: new AbortController()};
+  // Quien ya usa el paso no debe perder lo escrito porque se recargue.
+  if (![...wizardActions, 'auto', 'leer', 'entrar', 'salir'].includes(kind)) stepReady = true;
   clearTimeout(timer);
   // Solo se desactivan durante un cambio: hacerlo en cada lectura quita el foco a quien usa el teclado.
   lockButtons(exclusive.includes(kind));
@@ -1066,6 +1317,18 @@ ui.cancelarFormateo.onclick = () => {
   clearFormat();
   notice('', ui.avisoDiscos);
 };
+ui.consultarAjustes.onclick = () => run(readSettings, 'ajustes');
+ui.datosAjustes.onsubmit = event => {
+  event.preventDefault();
+  return run(saveSettings, 'ajustar');
+};
+// Un reintento automático no debe sustituir lo que se está escribiendo.
+ui.nombre.oninput = ui.zona.onchange = () => { stepReady = true; };
+ui.abrirAsistente.onclick = () => { location.hash = '#asistente/' + (wizard && !wizard.done ? wizard.step : stepIds[0]); };
+ui.anterior.onclick = () => { location.hash = '#asistente/' + stepIds[stepIds.indexOf(step) - 1]; };
+ui.siguiente.onclick = advance;
+ui.saltar.onclick = leaveWizard;
+window.onhashchange = navigate;
 ui.consultarCatalogo.onclick = () => run(readCatalog, 'catalogo');
 ui.instalacion.onsubmit = event => {
   event.preventDefault();
