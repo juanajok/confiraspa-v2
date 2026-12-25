@@ -1,0 +1,11 @@
+[Unit]
+Description=Copia diaria de Confitura
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+# Si la Raspberry estaba apagada a esa hora, copia al encenderla.
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

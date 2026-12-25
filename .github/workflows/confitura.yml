@@ -17,7 +17,7 @@ jobs:
       - name: Preparar la API
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends python3-aiohttp python3-yaml jq openssl
+          sudo apt-get install -y --no-install-recommends python3-aiohttp python3-yaml jq openssl rsync
       - name: Comprobar métricas y HTTPS en loopback
         run: PYTHONPATH=src /usr/bin/python3 -m unittest discover -s tests -v
       - name: Comprobar Horizonte
@@ -30,4 +30,4 @@ jobs:
       - name: Simular la instalación y validar la unidad
         run: |
           bash deploy/install.sh --dry-run
-          systemd-analyze verify deploy/confitura.service deploy/confitura-executor.{service,socket} deploy/confitura-{app,update}.service
+          systemd-analyze verify deploy/confitura.service deploy/confitura-executor.{service,socket} deploy/confitura-{app,backup,backup-daily,update}.service deploy/confitura-backup-daily.timer

@@ -1,0 +1,19 @@
+[Unit]
+Description=Pide al ejecutor la copia diaria de Confitura
+# Los discos llevan nofail y el arranque no los espera.
+After=confitura-executor.service media-Biblioteca.mount media-Backup.mount
+
+[Service]
+Type=oneshot
+# Si hay otro trabajo en marcha espera hasta tres horas.
+WorkingDirectory=/opt/confitura
+ExecStart=/usr/bin/python3 -BsE -m confitura copias --programada
+TimeoutStartSec=4h
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=

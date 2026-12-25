@@ -10,7 +10,7 @@ import sys
 import time
 import uuid
 
-from . import account, apps, catalog, formatting, settings, update
+from . import account, apps, backup, catalog, formatting, settings, update
 from .apply import ERRORS, RECOVERY
 from .client import call
 from .mounts import NAMES, ROLES, SHARED, annotate, assigned, plan
@@ -170,6 +170,82 @@ def manage(options):
     return finish(answer, DONE[action], apps.ERRORS, {**RECOVERY, **apps.RECOVERY})
 
 
+def moment(value):
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(value))
+
+
+def show_copies(data):
+    print(f"Copia diaria: {'a las ' + data['hour'] if data['enabled'] else 'desactivada'}")
+    print(f"Destino: {data['path']}. Se conservan {data['keep']} copias.")
+    if data["free_bytes"] is not None:
+        print(f"Espacio libre: {data['free_bytes'] / 1e9:.1f} GB")
+    if data["problem"]:
+        warn(backup.ERRORS[data["problem"]])
+    if data["late"]:
+        warn("Hace más de dos días que no se completa ninguna copia.")
+    last = data["last"]
+    if last["error"]:
+        warn(f"El último intento falló ({moment(last['at'])}): " + {**ERRORS, **backup.ERRORS}[last["error"]])
+    for copy in data["copies"]:
+        state = ("no coincide con los originales" if copy["differs"] else
+                 f"comprobada con {copy['checked']['files']} archivos ({moment(copy['checked']['at'])})"
+                 if copy["checked"] else "sin comprobar")
+        size = f", {copy['files']} archivos, {copy['bytes'] / 1e9:.1f} GB" if copy["files"] is not None else ""
+        print(f"  {copy['id']} ({moment(copy['finished']) if copy['finished'] else 'sin fecha'}){size}: {state}")
+    if not data["copies"] and not data["problem"]:
+        print("Todavía no hay copias.")
+    return 0
+
+
+def scheduled_copy():
+    """La llama el temporizador. Si hay otro trabajo en marcha o faltan los discos, espera."""
+    missing = 0
+    for _ in range(180):
+        try:
+            answer = call("backup.run", {}, str(uuid.uuid4()))
+        except PermissionError:
+            raise
+        except (OSError, ValueError):
+            answer = {"error": "down"}
+        if answer.get("error") not in ("busy", "down"):
+            if "job" not in answer:
+                return warn(DOWN)
+            # Al encender, un disco grande puede tardar en montarse.
+            job = answer["job"]
+            while job["state"] == "running" and job["step"] in (None, "check"):
+                time.sleep(1)
+                job = call("job.get", {"id": job["id"]})["job"]
+            if job["error"] != "backup_not_ready":
+                return 0
+            missing += 1
+            if missing == 4:
+                return warn(backup.ERRORS["backup_not_ready"])
+            time.sleep(540)
+        time.sleep(60)
+    return warn("No se ha podido empezar la copia en tres horas.")
+
+
+def copies(options):
+    if options.programada:
+        return scheduled_copy()
+    data = call("backup.list")
+    if options.activar or options.desactivar or options.conservar is not None:
+        enabled = options.activar or (data["enabled"] and not options.desactivar)
+        keep = data["keep"] if options.conservar is None else options.conservar
+        answer = call("backup.configure", {"enabled": enabled, "keep": keep}, str(uuid.uuid4()))
+        return finish(answer, "Copia diaria " + (f"a las {data['hour']}" if enabled else "desactivada")
+                      + f". Se conservarán {keep} copias.", backup.ERRORS)
+    if options.ahora:
+        print("Copiando y comprobando. La primera vez puede tardar horas. Puedes cerrar esta terminal.", flush=True)
+        return finish(call("backup.run", {}, str(uuid.uuid4())), "Copia terminada y comprobada.", backup.ERRORS)
+    if options.comprobar:
+        if not data["copies"]:
+            return warn(backup.ERRORS[data["problem"]] if data["problem"] else "Todavía no hay copias.")
+        answer = call("backup.check", {"copy": data["copies"][0]["id"]}, str(uuid.uuid4()))
+        return finish(answer, "Los archivos restaurados coinciden con los originales.", backup.ERRORS)
+    return show_copies(data)
+
+
 def show_version(options):
     """Solo lee: no hace falta permiso de administración."""
     current = update.describe()
@@ -226,7 +302,7 @@ def applications(options):
     for role in result["roles"]:
         print(f"Disco para {role['name']}: {ROLE_STATES[role['state']]}")
     if result["backup"]:
-        print("Copia local: diaria. Todavía no se programa desde Confitura.")
+        print("Copia local: diaria. Se activa con sudo confitura copias --activar")
     if result["kept"]:
         print("Se conservan sin cambios: " + ", ".join(result["kept"]))
     return 0
@@ -343,6 +419,16 @@ def main(arguments=None):
         own = ["confitura"] if name == "actualizar" else []
         commands.add_parser(name, help=text).add_argument(
             "app", choices=[*apps.APPS, *own], help="samba o confitura" if own else "por ahora, solo samba")
+    command = commands.add_parser("copias", help="muestra, programa o hace copias de la Biblioteca",
+                                  description="Sin opciones muestra las copias y su estado.")
+    group = command.add_mutually_exclusive_group()
+    group.add_argument("--activar", action="store_true", help=f"copia cada día a las {backup.HOUR}")
+    group.add_argument("--desactivar", action="store_true", help="deja de copiar cada día. Conserva las copias")
+    group.add_argument("--ahora", action="store_true", help="hace una copia y la comprueba")
+    group.add_argument("--comprobar", action="store_true", help="restaura una muestra de la última copia y la compara")
+    group.add_argument("--programada", action="store_true", help=argparse.SUPPRESS)
+    command.add_argument("--conservar", type=int, metavar="N", choices=range(1, backup.KEEP_MAX + 1),
+                         help=f"número de copias que se conservan, de 1 a {backup.KEEP_MAX}")
     options = parser.parse_args(arguments)
     if options.command == "aplicaciones" and not set(options.apps) <= set(catalog.APPS):
         parser.error("aplicación desconocida. Consulta confitura aplicaciones")
@@ -353,7 +439,7 @@ def main(arguments=None):
         return {"trabajos": lambda options: show_jobs(), "montajes": mounts,
                 "formatear": format_disk, "aplicaciones": applications, "instalar": install,
                 "ajustes": change_settings, "version": show_version,
-                **dict.fromkeys(MANAGE, manage),
+                **dict.fromkeys(MANAGE, manage), "copias": copies,
                 "restablecer": lambda options: restore_access()}[options.command](options)
     except PermissionError:
         return warn("Hace falta permiso de administración. Usa sudo confitura " + options.command)

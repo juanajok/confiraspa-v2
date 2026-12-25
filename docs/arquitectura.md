@@ -57,7 +57,7 @@ Las franjas se leen de arriba abajo. La leyenda da el resultado por escrito. Las
 | Sistema | Temperatura de CPU desde 80 °C, umbral de aviso del panel. Alarma de baja tensión del [controlador de la Pi](https://github.com/raspberrypi/linux/blob/rpi-6.12.y/drivers/hwmon/raspberrypi-hwmon.c) y limitación térmica activa de cpufreq cuando Linux publica esos sensores. La frecuencia instantánea por sí sola puede bajar en reposo. |
 | Red | Al menos una interfaz distinta de loopback con enlace y dirección IPv4 o IPv6. Incluye interfaces virtuales. No comprueba Internet ni la accesibilidad desde otro equipo. |
 | Servicios | Confitura, SSH, Samba, Plex, Transmission, Sonarr y Radarr si están instalados. Se comprueba la unidad de systemd. La respuesta de la aplicación queda fuera de esta prueba. |
-| Mantenimiento | Temporizadores de APT para actualización de índices y paquetes. Las copias quedan para [#39](https://github.com/juanajok/confiraspa-v2/issues/39). |
+| Mantenimiento | Temporizadores de APT para actualización de índices y paquetes. Si la copia diaria está activada, avisa cuando el último intento falla o cuando pasan más de 48 horas sin completar ninguna. |
 
 La consulta de servicios solo lee. Una unidad inactiva se muestra como «Parado por ti» si figura en `/var/lib/confitura/stopped-services`, con un nombre de unidad completo por línea. Ese registro opcional expresa las paradas solicitadas y debe retirarse la entrada al reanudar el servicio. Mientras el ejecutor no gestione servicios, el administrador puede mantenerlo por SSH. Una parada sin registro se muestra como «Inactivo». Un fallo siempre prevalece. Si la consulta falla se muestra «Sin datos».
 
@@ -104,6 +104,10 @@ Todas requieren sesión. El catálogo nombra las credenciales, sin pedirlas ni d
 - **Dependencias.** Sonarr, Radarr y Lidarr necesitan Transmission. Bazarr necesita Sonarr o Radarr. El panel añade lo que falta e indica quién lo necesita. El compilador no añade nada y rechaza el manifiesto incompleto.
 - **Copias.** La copia local es una opción aparte, no una aplicación. rclone queda fuera del catálogo hasta que haya destinos en la nube.
 - **`arr_suite`.** Los manifiestos lo siguen admitiendo como alias de Prowlarr, Radarr y Lidarr. Readarr y Whisparr no se ofrecen.
+
+## Copias
+
+`GET /api/v1/backup` devuelve la programación, el destino, el espacio libre, el último resultado y las copias guardadas. `POST /api/v1/backup/configure`, `run` y `check` crean un trabajo. Todas requieren sesión. `GET /api/v1/system` añade `backup`, un resumen que no toca los discos, o `null` si el ejecutor no responde. [Cómo se copia y se comprueba](ejecutor.md#copias-locales).
 
 ## Asistente de primer arranque
 

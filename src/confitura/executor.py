@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .apply import Storage
 from .apps import Install, Manage, in_use
+from .backup import Backup
 from .formatting import Format
 from .jobs import Failure, Jobs
 from .settings import Settings
@@ -46,10 +47,11 @@ def _log(event, error):
 
 
 class Executor:
-    def __init__(self, state, peers, operations, locks=LOCKS, timeout=TIMEOUT):
+    def __init__(self, state, peers, operations, locks=LOCKS, timeout=TIMEOUT, queries=None):
         self.jobs = Jobs(Path(state) / "jobs.sqlite")
         self.peers = peers
         self.operations = operations
+        self.queries = queries or {}  # Solo leen y no crean trabajos.
         self.locks = locks
         self.timeout = timeout
         self.admission = threading.Lock()
@@ -175,6 +177,10 @@ class Executor:
             if not job:
                 raise Rejected("not_found")
             return {"job": job}
+        if name in self.queries:
+            if set(request) != {"op", "args"} or args:
+                raise Rejected("invalid")
+            return self.queries[name]()
         if name not in self.operations:
             raise Rejected("unknown_operation")
         if (set(request) != {"op", "args", "request_id"} or not isinstance(request_id, str)
@@ -238,13 +244,16 @@ def main(operations=None):
         raise SystemExit("El ejecutor se inicia con confitura-executor.socket")
     peers = {0: "terminal", pwd.getpwnam("confitura-panel").pw_uid: "panel"}
     state = Path(os.environ["STATE_DIRECTORY"])
+    queries = None
     if operations is None:
+        backup = Backup(state)
+        queries = backup.queries()
         operations = {"storage.apply": Storage(state, in_use=in_use).operation(),
                       "storage.format": Format(state).operation(), "app.install": Install(state).operation(),
-                      "app.manage": Manage(state).operation(),
-                      "system.settings": Settings(state).operation(),
-                      "update.check": Update(state).check(), "update.install": Update(state).install()}
-    executor = Executor(state, peers, operations)
+                      "app.manage": Manage(state).operation(), "system.settings": Settings(state).operation(),
+                      "update.check": Update(state).check(), "update.install": Update(state).install(),
+                      **backup.operations()}
+    executor = Executor(state, peers, operations, queries=queries)
     executor.recover()
     executor.serve(socket.socket(fileno=3))
 

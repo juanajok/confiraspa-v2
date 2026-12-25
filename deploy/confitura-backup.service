@@ -1,0 +1,32 @@
+[Unit]
+Description=Copia local de Confitura
+StartLimitIntervalSec=0
+
+[Service]
+# SECURITY: la inicia el ejecutor y sin su petición termina sin hacer nada. Lee cualquier archivo
+# para copiarlo, pero solo puede escribir en el disco de Copias y en el estado del ejecutor.
+Type=oneshot
+WorkingDirectory=/opt/confitura
+ExecStart=/usr/bin/python3 -BsE -m confitura.backup /var/lib/confitura-executor
+TimeoutStartSec=86400
+Nice=19
+IOSchedulingClass=idle
+UMask=0077
+TasksMax=64
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER CAP_FSETID
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/confitura-executor -/media/Backup
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

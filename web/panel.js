@@ -58,6 +58,7 @@ function showForm(first) {
   clearFormat();
   clearActionNotices();
   clearCatalog();
+  clearCopies();
   edited.clear();
   jobId = null;
   ui.trabajo.textContent = '';
@@ -96,6 +97,7 @@ function notice(text, place = ui.aviso) {
 
 function clearActionNotices() {
   notice('', ui.avisoDiscos);
+  notice('', ui.avisoCopias);
   notice('', ui.avisoApps);
   notice('', ui.avisoAjustes);
   notice('', ui.avisoVersion);
@@ -294,6 +296,11 @@ function diagnose(data) {
   }
   const down = [...units(data.services, false), ...units(data.services, true)];
   alarms.push(...down);
+  const copies = copyHealth(data.backup);
+  if (copies) {
+    alarms.push(copies);
+    band(3, 'warn', ui.tareas.className === 'warn' ? 'Varias tareas necesitan atención' : copies.short);
+  }
   const texts = alarms.map(alarm => alarm.text);
   if (down.length) {
     texts.push('Si no lo has parado tú, prueba a reiniciar la Raspberry. Si sigue igual, pide ayuda e indica: ' +
@@ -304,6 +311,25 @@ function diagnose(data) {
     ui.temperatura.textContent, alarms.map(alarm => alarm.short).join(' · ') ||
       (bands.some(id => ui[id].className === 'unknown') ? 'Datos parciales' : '—'));
   if (ui.historial.childElementCount > 60) ui.historial.firstElementChild.remove();
+}
+
+// La copia solo avisa si está programada. Sin respuesta del ejecutor no se muestra nada.
+function copyHealth(backup) {
+  if (!backup) return null;
+  const line = value => row(ui.temporizadores, 'Copia local', value);
+  if (!backup.enabled) {
+    line('Desactivada');
+    return null;
+  }
+  const {error} = backup.last;
+  if (!backup.late && !error) {
+    line('Al día');
+    return null;
+  }
+  line(backup.late ? 'Atrasada' : 'Último intento fallido').className = 'warn';
+  return backup.late
+    ? {short: 'Copia local atrasada', text: 'Hace más de dos días que no se completa ninguna copia. Revisa «Copias».'}
+    : {short: 'Copia local: ha fallado', text: 'La última copia no terminó bien. ' + (failures[error] || 'Revisa «Copias».')};
 }
 
 async function refresh() {
@@ -329,6 +355,7 @@ async function refresh() {
   metric('disco', data.root_disk?.used_bytes, data.root_disk?.total_bytes);
   diagnose(data);
   if (jobId) await followJob();
+  if (copyJobId) await followCopy();
   if (restarted) {
     await readVersion();
     restarted = false;
@@ -385,8 +412,22 @@ const failures = {
   disk_unreadable: 'No se puede leer el disco.',
   disk_has_content: 'El disco tiene contenido que la vista previa no detectaba.',
   format_failed: 'El formateo ha fallado.',
+  backup_not_ready: 'Hacen falta la Biblioteca y el disco de Copias, asignados y conectados. Revísalos en «Almacenamiento».',
+  backup_same_disk: 'Copias y Biblioteca están en el mismo volumen. Elige otro disco para Copias.',
+  backup_folder: 'La carpeta /media/Backup/Confitura no pertenece a root o es un enlace. Hay que revisarla por SSH.',
+  source_empty: 'La Biblioteca está vacía.',
+  backup_full: 'Falta espacio en el disco de Copias. Libera espacio o conserva menos copias.',
+  copy_failed: 'La copia no ha terminado. Comprueba que los dos discos están bien conectados.',
+  copy_missing: 'Esa copia ya no existe.',
+  copy_differs: 'Los archivos restaurados no coinciden con los originales. Uno de los dos discos puede estar fallando.',
+  nothing_to_compare: 'Los archivos elegidos han cambiado desde la copia y no se ha podido comprobar.',
+  check_failed: 'No se ha podido restaurar la muestra.',
+  schedule_failed: 'No se ha podido cambiar la programación.',
   interrupted: 'El cambio se interrumpió, por ejemplo por un corte de luz.'};
 const recoveries = {not_needed: 'No se ha cambiado nada.', restored: 'Se ha recuperado el estado anterior.',
+  kept: 'Las copias anteriores se conservan.',
+  copied: 'La copia está hecha, pero sin comprobar.',
+  manual_timer: 'Repite el cambio. Si vuelve a fallar, revisa por SSH: sudo systemctl status confitura-backup-daily.timer',
   repeat: 'El disco ha quedado a medias. Hay que repetir el formateo.',
   manual: 'Hay que revisarlo por SSH. La copia de /etc/fstab está en /var/lib/confitura-executor/storage.'};
 
@@ -694,6 +735,106 @@ async function readDisks() {
   else ui.trabajo.textContent = '';
 }
 
+// Copias locales. Una copia puede durar horas: la sigue la lectura periódica.
+let copyJobId = null;
+let copyRequest = null;
+let lastCopy = null;
+const copySteps = {check: 'Revisando los discos', schedule: 'Cambiando la programación',
+  copy: 'Copiando. La primera vez puede tardar horas. Puedes cerrar esta página',
+  restore_test: 'Restaurando una muestra para comprobar la copia'};
+const copyResults = {'backup.configure': 'Programación guardada', 'backup.run': 'Copia terminada y comprobada',
+  'backup.check': 'La muestra restaurada coincide con los originales'};
+
+function clearCopies() {
+  copyJobId = copyRequest = lastCopy = null;
+  ui.copias.hidden = true;
+  ui.estadoCopias.replaceChildren();
+  ui.listaCopias.replaceChildren();
+  ui.trabajoCopias.textContent = '';
+}
+
+function when(seconds) {
+  return new Date(seconds * 1000).toLocaleString('es');
+}
+
+function lockCopies() {
+  ui.guardarCopias.disabled = ui.copiarAhora.disabled = Boolean(copyJobId);
+  ui.comprobarCopia.disabled = Boolean(copyJobId) || !lastCopy;
+}
+
+function showCopyJob(job) {
+  copyJobId = job.state === 'running' ? job.id : null;
+  if (copyJobId) ui.trabajoCopias.textContent = (copySteps[job.step] || 'Empezando') + '…';
+  else if (job.state === 'succeeded') ui.trabajoCopias.textContent = copyResults[job.operation] + ' · ' + when(job.finished_at);
+  else ui.trabajoCopias.textContent = 'La última operación ha fallado · ' + when(job.finished_at) + '\n' +
+    (failures[job.error] || 'Error interno.') + ' ' + (recoveries[job.recovery] || '');
+  lockCopies();
+}
+
+async function followCopy() {
+  const {job} = await api('jobs/' + copyJobId);
+  showCopyJob(job);
+  if (!copyJobId) await readCopies();
+}
+
+function copyState(copy) {
+  if (copy.differs) return 'No coincide con los originales · ' + when(copy.differs);
+  if (!copy.checked) return 'Sin comprobar';
+  return 'Comprobada · ' + copy.checked.files + (copy.checked.files === 1 ? ' archivo restaurado' : ' archivos restaurados') +
+    '\n' + when(copy.checked.at);
+}
+
+async function readCopies() {
+  const data = await api('backup');
+  copyRequest = null;
+  ui.estadoCopias.replaceChildren();
+  ui.listaCopias.replaceChildren();
+  row(ui.estadoCopias, 'Copia diaria', data.enabled ? 'A las ' + data.hour : 'Desactivada');
+  if (data.problem) row(ui.estadoCopias, 'Discos', failures[data.problem]).className = 'warn';
+  row(ui.estadoCopias, 'Destino', data.path);
+  if (data.free_bytes != null) row(ui.estadoCopias, 'Espacio libre', size(data.free_bytes));
+  row(ui.estadoCopias, 'Última copia', data.last.ok ? when(data.last.ok) : 'Ninguna');
+  if (data.last.error) {
+    row(ui.estadoCopias, 'Último intento', 'Fallido · ' + when(data.last.at) + '\n' +
+      (failures[data.last.error] || 'Error interno.')).className = 'warn';
+  }
+  for (const copy of data.copies) {
+    const line = row(ui.listaCopias, copy.finished ? when(copy.finished) : copy.id, copyState(copy) +
+      (copy.files == null ? '' : '\n' + copy.files.toLocaleString('es') + (copy.files === 1 ? ' archivo · ' : ' archivos · ') + size(copy.bytes)));
+    if (copy.differs) line.className = 'warn';
+  }
+  if (!data.copies.length) row(ui.listaCopias, 'Copias', data.problem ? 'Sin datos' : 'Ninguna todavía');
+  lastCopy = data.copies[0]?.id || null;
+  ui.copiaDiaria.checked = data.enabled;
+  ui.conservar.value = data.keep;
+  ui.copias.hidden = false;
+  if (!copyJobId) {
+    const {jobs} = await api('jobs');
+    const last = jobs.find(job => job.operation.startsWith('backup.'));
+    if (last) showCopyJob(last);
+  }
+  lockCopies();
+}
+
+async function changeCopies(action, body) {
+  // Repetir la petición tras un corte de red devuelve el mismo trabajo.
+  const key = JSON.stringify([action, body]);
+  // Pasado un rato, pulsar otra vez es pedir una copia nueva.
+  if (copyRequest?.key !== key || Date.now() - copyRequest.at > 600000) {
+    copyRequest = {key, id: crypto.randomUUID(), at: Date.now()};
+  }
+  const {job} = await api('backup/' + action, {...body, request_id: copyRequest.id});
+  copyRequest = null;
+  const own = task;
+  showCopyJob(job);
+  for (let i = 0; i < 5 && copyJobId; i++) {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    if (task !== own) return;
+    if (copyJobId) await followCopy();
+  }
+  if (job.state !== 'running') await readCopies();
+}
+
 // Selección de aplicaciones. El servidor calcula qué falta: aquí solo se elige.
 let profiles = [];
 let appBoxes = new Map();
@@ -879,7 +1020,7 @@ async function previewApps() {
     ...added.map(app => 'Se añade ' + app.name + ' porque hace falta para ' + app.required_by.join(', ') + '.'),
     later.length && 'Confitura todavía no puede instalar: ' + later.map(app => app.name).join(', ') + '.',
     kept.length && 'Se conservan sin cambios: ' + kept.join(', ') + '. Quitar la marca no desinstala nada.',
-    backup && 'La copia local todavía no se programa desde Confitura.'
+    backup && 'La copia local se activa en «Copias».'
   ].filter(Boolean).join('\n');
   const card = title => {
     const section = document.createElement('section');
@@ -1100,6 +1241,7 @@ function layout() {
   ui.eleccion.hidden = step === 'revision';
   ui.consultarAjustes.hidden = ui.consultarCatalogo.hidden = on;  // El paso ya los consulta.
   ui.repaso.hidden = step !== 'revision';
+  ui.seccionCopias.hidden = on;  // El asistente no tiene paso de copias.
 }
 
 function enterStep() {
@@ -1211,19 +1353,22 @@ async function start() {
 }
 
 const diskActions = ['discos', 'previsualizar', 'aplicar', 'revisarFormateo', 'formatear'];
+const copyActions = ['copias', 'programarCopias', 'copiar', 'comprobar'];
 const appActions = ['catalogo', 'revisarApps', 'revisarInstalacion', 'instalar', 'gestionar'];
 const settingActions = ['ajustes', 'ajustar'];
 const versionActions = ['version', 'buscarVersion', 'instalarVersion'];
 const wizardActions = ['paso', 'terminar'];
 // Cambios en curso: solo se puede salir.
-const exclusive = ['aplicar', 'formatear', 'instalar', 'gestionar', 'ajustar', 'buscarVersion', 'instalarVersion'];
+const exclusive = ['aplicar', 'formatear', 'instalar', 'gestionar', 'ajustar', 'programarCopias', 'copiar', 'comprobar', 'buscarVersion', 'instalarVersion'];
 
 function lockButtons(value) {
   for (const id of ['cancelarFormateo', 'previsualizar', 'consultarDiscos', 'actualizar',
+    'consultarCopias', 'guardarCopias', 'copiarAhora', 'comprobarCopia',
     'consultarCatalogo', 'revisarApps', 'instalarApp', 'cancelarInstalacion',
     'desinstalar', 'cancelarRetirada', 'consultarAjustes', 'guardarAjustes', 'abrirAsistente',
     'consultarVersion', 'buscarVersion', 'instalarVersion', 'anterior', 'siguiente', 'saltar']) ui[id].disabled = value;
   for (const button of installButtons) button.disabled = value;
+  if (!value) lockCopies();
   for (const button of formatButtons) button.disabled = value;
 }
 
@@ -1262,6 +1407,17 @@ function explain(kind, status) {
   if (kind === 'gestionar' && managing) {
     if (status === 409) return 'Hay otro cambio o una instalación en curso. No se ha cambiado nada.';
     return (status ? 'La Raspberry no ha confirmado el cambio.' : 'Se ha perdido la conexión al enviar el cambio.') +
+      ' Puedes volver a pulsar el botón: no se hará dos veces.';
+  }
+  if (copyActions.includes(kind)) {
+    if (copyJobId) return 'No se ha podido comprobar cómo va la copia. Sigue en marcha y se volverá a consultar sola.';
+    if (kind === 'copias') {
+      return status === 503 ? 'El ejecutor no responde. No se pueden consultar las copias.'
+        : status ? 'La Raspberry no ha podido consultar las copias. Vuelve a intentarlo.'
+        : 'No hay conexión con la Raspberry. Vuelve a intentarlo.';
+    }
+    if (status === 409) return 'Hay otro cambio o una instalación en curso. Vuelve a intentarlo cuando termine.';
+    return (status ? 'La Raspberry no ha confirmado la petición.' : 'Se ha perdido la conexión al enviar la petición.') +
       ' Puedes volver a pulsar el botón: no se hará dos veces.';
   }
   if (kind === 'ajustar' && sentSettings) {
@@ -1333,13 +1489,14 @@ function failed(kind, status) {
   }
   notice(explain(kind, status), kind === 'salir' ? ui.avisoSalir
     : diskActions.includes(kind) ? ui.avisoDiscos
+    : copyActions.includes(kind) ? ui.avisoCopias
     : appActions.includes(kind) ? ui.avisoApps
     : settingActions.includes(kind) ? ui.avisoAjustes
     : versionActions.includes(kind) ? ui.avisoVersion
     : wizardActions.includes(kind) ? ui.avisoGuia : ui.aviso);
 }
 
-// kind: auto (temporizador), leer (Actualizar), entrar, salir o una de diskActions o appActions.
+// kind: auto (temporizador), leer (Actualizar), entrar, salir o una de diskActions, copyActions o appActions.
 async function run(action, kind) {
   if (task) {
     if (kind === 'auto' || (kind === task.kind && kind !== 'paso') || task.kind === 'entrar' || task.kind === 'salir') return;
@@ -1423,6 +1580,13 @@ ui.cancelarFormateo.onclick = () => {
   clearFormat();
   notice('', ui.avisoDiscos);
 };
+ui.consultarCopias.onclick = () => run(readCopies, 'copias');
+ui.ajustesCopias.onsubmit = event => {
+  event.preventDefault();
+  return run(() => changeCopies('configure', {enabled: ui.copiaDiaria.checked, keep: Number(ui.conservar.value)}), 'programarCopias');
+};
+ui.copiarAhora.onclick = () => run(() => changeCopies('run', {}), 'copiar');
+ui.comprobarCopia.onclick = () => run(() => changeCopies('check', {copy: lastCopy}), 'comprobar');
 ui.consultarAjustes.onclick = () => run(readSettings, 'ajustes');
 ui.datosAjustes.onsubmit = event => {
   event.preventDefault();

@@ -7,17 +7,17 @@ dest=/opt/confitura
 config=/etc/confitura
 units=/etc/systemd/system
 command=/usr/local/bin/confitura
-modules=(src/confitura/{__init__,__main__,account,apply,apps,catalog,client,executor,formatting,jobs,mounts,release,server,settings,storage,system,update,wizard}.py src/confitura/VERSION)
-services=(deploy/confitura.service deploy/confitura-executor.{service,socket} deploy/confitura-{format,app,update}.service)
+modules=(src/confitura/{__init__,__main__,account,apply,apps,backup,catalog,client,executor,formatting,jobs,mounts,release,server,settings,storage,system,update,wizard}.py src/confitura/VERSION)
+services=(deploy/confitura.service deploy/confitura-executor.{service,socket} deploy/confitura-{format,app,backup,backup-daily,update}.service deploy/confitura-backup-daily.timer)
 files=("${modules[@]}" web/{panel.html,horizonte.css,panel.css,panel.js} "${services[@]}" deploy/confitura forge/catalog.json)
 for file in "${files[@]}"; do
     [[ -s "$file" ]] || { printf 'Falta %s\n' "$file" >&2; exit 1; }
 done
 if [[ ${1:-} == --dry-run ]]; then
     printf 'Confitura %s\n' "$(<src/confitura/VERSION)"
-    printf 'Simulación sin cambios. Se instalarían python3-aiohttp, openssl, iproute2, curl y fdisk si faltan.\n'
-    printf 'Cuenta de sistema confitura-panel. Panel en %s, certificado en %s y unidades confitura, confitura-executor, confitura-format, confitura-app y confitura-update en %s. HTTPS IPv4 en 8443.\n' "$dest" "$config" "$units"
-    printf 'Ejecutor root que solo aplica los ajustes, montajes, formateos e instalaciones autorizados. Orden de terminal en %s.\n' "$command"
+    printf 'Simulación sin cambios. Se instalarían python3-aiohttp, openssl, iproute2, curl, fdisk y rsync si faltan.\n'
+    printf 'Cuenta de sistema confitura-panel. Panel en %s, certificado en %s y unidades confitura, confitura-executor, confitura-format, confitura-app, confitura-backup y confitura-update en %s. HTTPS IPv4 en 8443.\n' "$dest" "$config" "$units"
+    printf 'Ejecutor root que solo aplica los ajustes, montajes, formateos, instalaciones y copias autorizados. Orden de terminal en %s.\n' "$command"
     exit 0
 fi
 # confitura-update.service usa --actualizar. Ya tiene el bloqueo, y necesita saber solo si ha ido bien.
@@ -63,9 +63,9 @@ if [[ -e $command ]] && ! grep -q '^# Terminal de Confitura$' "$command"; then
 fi
 if ! python3 -I -c 'import aiohttp, sys; assert sys.version_info >= (3, 9)' 2>/dev/null ||
     ! command -v openssl >/dev/null || ! command -v ip >/dev/null || ! command -v curl >/dev/null ||
-    ! command -v sfdisk >/dev/null; then
+    ! command -v sfdisk >/dev/null || ! command -v rsync >/dev/null; then
     apt-get update
-    apt-get install -y --no-install-recommends python3-aiohttp openssl curl iproute2 fdisk
+    apt-get install -y --no-install-recommends python3-aiohttp openssl curl iproute2 fdisk rsync
 fi
 python3 -I -c 'import aiohttp, sys; assert sys.version_info >= (3, 9)'
 if [[ ! -f $config/managed ]]; then
