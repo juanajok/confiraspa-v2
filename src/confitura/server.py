@@ -149,7 +149,39 @@ def create_app(state, assets, pairing, executor=SOCKET):
     async def system(request):
         if not authenticated(request):
             raise web.HTTPUnauthorized()
-        return web.json_response(await asyncio.to_thread(snapshot))
+
+        def read():
+            data = snapshot()
+            try:
+                answer = call("backup.status", path=executor, timeout=2)
+            except (OSError, ValueError):
+                answer = {"error": "down"}
+            return {**data, "backup": None if "error" in answer else answer}
+
+        return web.json_response(await asyncio.to_thread(read))
+
+    async def backup(request):
+        if not authenticated(request):
+            raise web.HTTPUnauthorized()
+        try:
+            answer = await asyncio.to_thread(call, "backup.list", path=executor)
+        except (OSError, ValueError):
+            raise web.HTTPServiceUnavailable()
+        if "error" in answer:
+            raise web.HTTPServiceUnavailable()
+        return web.json_response(answer)
+
+    async def backup_change(request):
+        if not authenticated(request):
+            raise web.HTTPUnauthorized()
+        try:
+            data = await request.json()
+        except (ValueError, LookupError, RecursionError):
+            raise web.HTTPBadRequest()
+        keys = {"configure": {"enabled", "keep"}, "run": set(), "check": {"copy"}}[request.match_info["action"]]
+        if not isinstance(data, dict) or set(data) != {*keys, "request_id"}:
+            raise web.HTTPBadRequest()
+        return await submit("backup." + request.match_info["action"], data)
 
     async def storage(request):
         if not authenticated(request):
@@ -328,6 +360,8 @@ def create_app(state, assets, pairing, executor=SOCKET):
     app.router.add_post("/api/v1/storage/apply", storage_apply)
     app.router.add_post("/api/v1/storage/format/plan", format_plan)
     app.router.add_post("/api/v1/storage/format", format_disk)
+    app.router.add_get("/api/v1/backup", backup)
+    app.router.add_post("/api/v1/backup/{action:configure|run|check}", backup_change)
     app.router.add_get("/api/v1/catalog", apps)
     app.router.add_post("/api/v1/catalog/plan", apps_plan)
     app.router.add_post("/api/v1/apps/plan", install_plan)

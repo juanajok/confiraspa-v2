@@ -3,7 +3,8 @@ set -euo pipefail
 grep -q 'systemd.unit=confitura-lab.service' /proc/cmdline || exit 1
 cd /lab
 umask 077
-trap 'echo LAB_FAIL line=$LINENO; journalctl -u dbus.service -u confitura.service -u confitura-executor.service -u confitura-format.service -u confitura-app.service -u smbd.service -n 40 --no-pager; systemctl --no-block poweroff' ERR
+export PYTHONUNBUFFERED=1 # Muestra cada comprobación al pasar, también si se agota el tiempo.
+trap 'echo LAB_FAIL line=$LINENO; journalctl -u dbus.service -u confitura.service -u confitura-executor.service -u confitura-format.service -u confitura-app.service -u confitura-backup.service -u confitura-backup-daily.service -u smbd.service -n 40 --no-pager; systemctl --no-block poweroff' ERR
 printf 'LAB_MODEL %s\n' "$(tr -d '\0' </proc/device-tree/model)"
 grep MemTotal /proc/meminfo
 uname -r

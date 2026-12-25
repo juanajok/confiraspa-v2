@@ -97,6 +97,32 @@ sudo wipefs --all /dev/sdX?* /dev/sdX
 
 Si el formateo se interrumpe, el disco queda a medias y el panel ofrece repetirlo.
 
+## Copias de la Biblioteca
+
+Necesitas la Biblioteca y otro disco con la función Copias. Esta función todavía no se ha probado en una placa física.
+
+1. En «Copias», pulsa «Consultar copias», marca «Copiar cada día a las 04:00», elige cuántas conservar y guarda.
+2. Pulsa «Copiar ahora» para hacer la primera. Puede tardar horas y puedes cerrar la página.
+3. Al terminar se restaura una muestra y se compara con tus archivos. La lista indica si cada copia está comprobada.
+
+Por SSH, sin opciones muestra las copias y su estado
+
+```bash
+sudo confitura copias
+sudo confitura copias --activar --conservar 7
+sudo confitura copias --ahora
+sudo confitura copias --comprobar
+```
+
+Para recuperar un archivo, cópialo desde la carpeta de la fecha que quieras. Solo root puede leerlas. Restaura en una carpeta nueva y revisa el resultado antes de sustituir nada
+
+```bash
+sudo ls /media/Backup/Confitura
+sudo cp -a /media/Backup/Confitura/FECHA/Biblioteca/CARPETA /media/Biblioteca/recuperado
+```
+
+No modifiques archivos dentro de una copia: pueden estar enlazados con las demás.
+
 ## Elegir aplicaciones
 
 La selección es una vista previa y no se guarda. Por ahora Confitura solo instala [Samba](#instalar-samba).

@@ -62,6 +62,11 @@ Cada conexión lleva una petición y una respuesta, en una línea JSON de hasta 
 | `storage.format` | `disk`, `issued`, `format_id`, `confirm` | Crea un trabajo que [formatea un disco](#formatear) |
 | `app.install` | `app`, `plan_id`, `password` | Crea un trabajo que [instala Samba](#instalar-samba) o cambia su contraseña |
 | `app.manage` | `app`, `action` | Inicia, detiene, actualiza o desinstala (`start`, `stop`, `update`, `remove`) |
+| `backup.configure` | `enabled`, `keep` | Crea un trabajo que activa o desactiva la [copia diaria](#copias-locales) |
+| `backup.run` | Ninguno | Crea un trabajo que copia y comprueba |
+| `backup.check` | `copy` | Crea un trabajo que comprueba una copia |
+| `backup.status` | Ninguno | Programación y último resultado, sin tocar los discos |
+| `backup.list` | Ninguno | Lo anterior y las copias guardadas |
 | `job.get` | `id` | Estado de un trabajo |
 | `job.list` | Ninguno | Los 50 últimos |
 
@@ -79,6 +84,8 @@ Cada conexión lleva una petición y una respuesta, en una línea JSON de hasta 
 | `POST /api/v1/apps/plan` | Carpeta, usuario, avisos y `plan_id`, o el motivo del rechazo |
 | `POST /api/v1/apps/install` | Como `apply`, y 422 si la contraseña no sirve o es la del panel |
 | `POST /api/v1/apps/manage` | Como `apply` |
+| `GET /api/v1/backup` | Estado y copias guardadas, 503 si el ejecutor no responde |
+| `POST /api/v1/backup/configure`, `run` y `check` | Como `apply` |
 | `GET /api/v1/jobs` y `GET /api/v1/jobs/{id}` | Trabajos, con sesión |
 
 Por SSH, `sudo confitura trabajos` muestra el historial. `sudo confitura montajes` muestra la asignación actual. Con `--biblioteca`, `--descargas` o `--copias` y un UUID, o con `--quitar`, muestra el plan, pide confirmación y lo envía por el mismo socket. Ninguno de los dos escribe por su cuenta.
@@ -247,6 +254,40 @@ El ejecutor la deja en `/run/confitura-app`, en memoria y legible solo por root.
 - **Interrupciones.** Se terminan los paquetes a medias. Una actualización cortada deja Samba en marcha si lo estaba. `disk` indica que volverá cuando se monte su disco. Una desinstalación que ya había quitado el paquete se da por terminada.
 - La versión anterior no se guarda. Una actualización que empeore Samba no se puede deshacer desde Confitura.
 
+## Copias locales
+
+Cada copia es una carpeta con fecha en `/media/Backup/Confitura`, legible solo por root. Dentro está la Biblioteca completa. Lo que no ha cambiado se enlaza con la copia anterior y no ocupa otra vez.
+
+| Decisión | Motivo |
+| --- | --- |
+| Carpetas con fecha en lugar de un espejo | Un borrado o un archivo dañado en la Biblioteca no alcanza las copias anteriores |
+| Descargas queda fuera | Se puede volver a descargar |
+| De las aplicaciones solo se copian `Backups/scheduled` de Prowlarr, Sonarr, Radarr y Lidarr | Son copias que hace la propia aplicación. Copiar una base de datos abierta puede dejarla incoherente |
+| Se conservan 7 copias, de 1 a 60 a elección | Es la retención del [catálogo](../forge/catalog.json) |
+
+### Pasos
+
+| Paso | Qué hace | Si falla |
+| --- | --- | --- |
+| 1. Revisar | Comprueba que Biblioteca y Copias están en dos volúmenes montados, distintos de la SD | No hay cambios |
+| 2. Copiar | rsync copia a una carpeta provisional, que recibe su nombre definitivo al terminar. Después retira las copias que sobran | `kept`: se conservan las anteriores |
+| 3. Comprobar | Restaura una muestra en una carpeta temporal y la compara con los originales | `copied`: la copia existe, sin comprobar |
+
+- **Qué significa «comprobada».** Se han restaurado hasta 50 archivos al azar, con un máximo de 1 GiB, y uno más grande si lo hay, de hasta 20 GiB. Los que no habían cambiado desde la copia tenían el mismo contenido, fecha, permisos y propietario que el original. No demuestra que toda la copia sea correcta. La muestra cambia cada día.
+- **Archivos editados después.** No sirven para comparar. Si toda la muestra ha cambiado, la copia queda sin comprobar.
+- **Diferencias.** Si algo no coincide, se marcan todas las copias que comparten ese archivo. La marca es definitiva y la copia siguiente no enlaza con ellas: copia todo de nuevo. El dañado puede ser el original, así que conviene revisar los dos.
+- **Datos activos.** La unidad no puede escribir en la Biblioteca. La carpeta temporal está en el disco de Copias y se borra al terminar.
+- **Biblioteca vacía.** No se copia, para que un disco equivocado no desplace las copias buenas.
+- **Retención.** Nunca se borran la última copia comprobada ni la última que no coincidía, aunque queden fuera del límite.
+- **Espacio.** Si queda menos de 1 GiB no se copia. Antes se retiran las copias que sobran y, si hace falta, los restos de copias interrumpidas.
+- **Interrupciones.** Tras un corte, el trabajo consta como interrumpido y no se repite solo. La copia siguiente aprovecha lo ya copiado.
+- **Reloj.** Si la fecha retrocede, la copia recibe un nombre posterior a la última para conservar el orden. El panel muestra la fecha real.
+- **Exclusión.** Mientras se copia no se admiten otros trabajos ni instalaciones. La primera copia puede durar horas, con un máximo de 24. Se detiene con `sudo systemctl stop confitura-backup.service`.
+- **Programación.** `confitura-backup-daily.timer` pide la copia a las 04:00, o al encender si el equipo estaba apagado. Si hay otro trabajo en marcha espera hasta tres horas. Si faltan los discos lo intenta cuatro veces en media hora.
+- **Unidad propia.** `confitura-backup.service` puede leer cualquier archivo, pero solo escribe en el disco de Copias y en el estado del ejecutor. No tiene red ni acceso directo a los discos.
+
+Una copia en casa no protege de un robo o un incendio. Las copias en la nube siguen pendientes.
+
 ## Pruebas
 
 | Nivel | Qué comprueba |
@@ -264,7 +305,7 @@ El [laboratorio](../lab/README.md) cubre todos los casos de QEMU de la tabla con
 | `fstab` dañado | Sustitución atómica, copia previa, líneas con `nofail` y recuperación al arrancar |
 | Disco equivocado | UUID único, disco de la vista previa, protección del arranque y nueva lectura antes de escribir |
 | Formatear un disco con datos | Solo discos sin contenido reconocible, lectura directa antes de escribir y confirmación con serie y contraseña |
-| Error en el código con privilegios | Cuatro operaciones, biblioteca estándar, argumentos en lista y sin shell |
+| Error en el código con privilegios | Pocas operaciones declaradas, biblioteca estándar, argumentos en lista y sin shell |
 | Instalar paquetes desde el panel | Lista fija, repositorios del equipo, unidad propia y cancelación si hay que quitar algo |
 | Acceso a Biblioteca desde la red | Contraseña obligatoria y distinta de la del panel, solo redes privadas |
 | Conflicto con Confiraspa | Bloqueo compartido y rechazo de rutas o volúmenes que ya gestione |

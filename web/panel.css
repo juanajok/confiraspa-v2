@@ -73,9 +73,10 @@ details :is(th,td){border-bottom:1px solid var(--regla);padding:6px}
 :is(#formateo,#instalacion,#retirada,#planApps) .btn{margin-right:12px}
 :is(#retirada,#planApps) .btn{margin-top:12px}
 #formateoDisco{white-space:pre-line;font-family:var(--f-dato)}
-#resumenPlan,#trabajo,#trabajoApps,#instalacionDetalle,#instalacionAviso{white-space:pre-line}
+#resumenPlan,#trabajo,#trabajoApps,#trabajoCopias,#instalacionDetalle,#instalacionAviso{white-space:pre-line}
 /* Queda a la vista en cualquier punto de la sección, sea cual sea el botón pulsado. */
-:is(#avisoDiscos,#avisoApps):not(:empty){position:sticky;bottom:12px;padding:14px;border:2px solid var(--aviso);background:var(--plano);color:var(--aviso)}
+#ajustesCopias small{color:var(--tinta-2)}
+:is(#avisoDiscos,#avisoCopias,#avisoApps):not(:empty){position:sticky;bottom:12px;padding:14px;border:2px solid var(--aviso);background:var(--plano);color:var(--aviso)}
 #cambios{overflow-x:auto;padding:14px;border:1px solid var(--regla);background:var(--plano);font:500 13px/1.7 var(--f-dato)}
 #catalogo fieldset{border:0;padding:0;margin:24px 0 0}
 #catalogo legend{font-weight:600;font-size:18px;padding:0}

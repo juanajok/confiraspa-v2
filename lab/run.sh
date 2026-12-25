@@ -11,7 +11,7 @@ profile=${1:-pi3-1}
 umask 077
 exec 8>base.lock
 flock -n -s 8 || { echo 'Se está preparando la imagen.' >&2; exit 1; }
-for file in deploy/{install.sh,confitura,confitura.service,confitura-executor.service,confitura-executor.socket,confitura-format.service,confitura-app.service} src/confitura/{__init__,__main__,account,apps,catalog,client,executor,formatting,jobs,mounts,server,storage,system,apply}.py web/{panel.html,panel.css,panel.js,horizonte.css} forge/catalog.json; do
+for file in deploy/{install.sh,confitura,confitura.service,confitura-executor.service,confitura-executor.socket,confitura-format.service,confitura-app.service,confitura-backup.service,confitura-backup-daily.service,confitura-backup-daily.timer} src/confitura/{__init__,__main__,account,apps,backup,catalog,client,executor,formatting,jobs,mounts,server,storage,system,apply}.py web/{panel.html,panel.css,panel.js,horizonte.css} forge/catalog.json; do
     if ! cmp -s "$repo/$file" "payload/$file"; then
         echo "La imagen no contiene la versión actual de $file. Ejecuta bash lab/build.sh." >&2
         exit 1
@@ -35,8 +35,8 @@ if [[ $machine == virt ]]; then
     # Disco de datos desechable para la vista previa de montajes.
     truncate -s 64M "$dir/data"
     /usr/sbin/mkfs.ext4 -q -L lab-datos -U 11111111-1111-4111-8111-111111111111 "$dir/data"
-    # Disco sin contenido para el formateo.
-    truncate -s 256M "$dir/blank"
+    # Disco sin contenido para el formateo y las copias, que exigen 1 GiB libre.
+    truncate -s 3G "$dir/blank"
     # Linux numera los discos virtio en orden inverso. El último debe ser vda, que monta lab/init.
     args+=(-drive "file=$dir/blank,if=none,id=blank,format=raw" -device "virtio-blk-device,drive=blank,serial=lab-blank"
            -drive "file=$dir/data,if=none,id=data,format=raw" -device "virtio-blk-device,drive=data,serial=lab-data"

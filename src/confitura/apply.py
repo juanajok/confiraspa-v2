@@ -317,6 +317,9 @@ ERRORS = {
 RECOVERY = {
     "not_needed": "No se ha cambiado nada.",
     "restored": "Se ha recuperado el estado anterior.",
+    "kept": "Las copias anteriores se conservan.",
+    "copied": "La copia está hecha, pero sin comprobar.",
+    "manual_timer": "Repite el cambio. Si vuelve a fallar, revisa sudo systemctl status confitura-backup-daily.timer",
     "repeat": "El disco ha quedado a medias. Hay que repetir el formateo.",
     "manual": "Hay que revisarlo a mano. La copia de /etc/fstab está en /var/lib/confitura-executor/storage.",
 }

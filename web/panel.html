@@ -100,7 +100,7 @@
       <section>
         <h2>Mantenimiento</h2>
         <dl id="temporizadores"></dl>
-        <p>Programación de APT. El estado de las copias aún no se comprueba.</p>
+        <p>Programación de APT y de la copia local.</p>
       </section>
       <section>
         <h2>Equipo</h2>
@@ -153,6 +153,29 @@
         <p role="status" id="trabajo"></p>
       </form>
       <p id="avisoDiscos" role="alert"></p>
+    </section>
+    <section class="almacen">
+      <h2>Copias</h2>
+      <p>Guarda copias con fecha de la Biblioteca en el disco de Copias. Lo que no cambia no vuelve a ocupar espacio. Después de cada copia se restaura una muestra y se compara con tus archivos.</p>
+      <button class="btn sec" id="consultarCopias">Consultar copias</button>
+      <div id="copias" hidden>
+        <div class="fichas">
+          <section><h3>Estado</h3><dl id="estadoCopias"></dl></section>
+          <section><h3>Copias guardadas</h3><dl id="listaCopias"></dl></section>
+        </div>
+        <form id="ajustesCopias">
+          <h3>Programación</h3>
+          <div class="casillas"><label><input type="checkbox" id="copiaDiaria"><span>Copiar cada día a las 04:00</span><small>Si la Raspberry está apagada a esa hora, copia al encenderla.</small></label></div>
+          <div class="campos"><div class="campo"><label for="conservar">Copias que se conservan</label><input id="conservar" type="number" min="1" max="60" step="1" required></div></div>
+          <div class="acciones">
+            <button class="btn sec" id="guardarCopias">Guardar programación</button>
+            <button class="btn pri" type="button" id="copiarAhora">Copiar ahora</button>
+            <button class="btn sec" type="button" id="comprobarCopia">Comprobar la última</button>
+          </div>
+        </form>
+      </div>
+      <p role="status" id="trabajoCopias"></p>
+      <p id="avisoCopias" role="alert"></p>
     </section>
     <section class="almacen">
       <h2>Aplicaciones</h2>

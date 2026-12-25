@@ -350,6 +350,107 @@ def check_format(roles):
     print("LAB_FORMAT mounted as backup")
 
 
+BACKUP = "confitura-backup.service"
+DAILY = "confitura-backup-daily"
+COPIES = Path("/media/Backup/Confitura")
+
+
+def backup(action, **body):
+    return json.loads(call("/api/v1/backup/" + action, {**body, "request_id": str(uuid.uuid4())}, 202))["job"]["id"]
+
+
+def backup_unit(text):
+    drop = RUN_UNITS / (BACKUP + ".d") / "lab.conf"
+    drop.parent.mkdir(exist_ok=True)
+    drop.write_text("[Service]\n" + text)
+    subprocess.run(["systemctl", "daemon-reload"], check=True)
+
+
+def timer_state():
+    return subprocess.run(["systemctl", "is-enabled", DAILY + ".timer"], capture_output=True, text=True).stdout.strip()
+
+
+def kill_backup(name):
+    """Mata una unidad cuando la copia ya está en marcha."""
+    for _ in range(120):
+        state = subprocess.run(["systemctl", "is-active", BACKUP], capture_output=True, text=True).stdout.strip()
+        if state == "activating":
+            break
+        time.sleep(0.2)
+    else:
+        raise AssertionError("La unidad de copias no arranca")
+    subprocess.run(["systemctl", "kill", "--signal=KILL", name], check=True)
+
+
+def check_backup(roles):
+    job = follow(backup("run"))
+    assert outcome(job) == ("failed", "backup_not_ready", "not_needed"), job
+    assert json.loads(call("/api/v1/backup"))["problem"] == "backup_not_ready"
+    volume, = blank()["volumes"]
+    job = follow(request_change({**roles, "backup": {"uuid": volume["uuid"], "disk": BLANK}}))
+    assert outcome(job) == ("succeeded", None, "not_needed"), job
+    # Sin petición la unidad no hace nada.
+    subprocess.run(["systemctl", "start", BACKUP], check=True)
+    assert not COPIES.exists()
+    # Con sus permisos reales no puede escribir en la Biblioteca ni en el sistema.
+    backup_unit("ExecStart=\nExecStart=/bin/sh -c 'touch /media/Backup/prueba && ! touch /media/Biblioteca/no "
+                "&& ! touch /etc/no'\n")
+    subprocess.run(["systemctl", "start", BACKUP], check=True)
+    assert Path("/media/Backup/prueba").exists() and not (LIBRARY / "no").exists()
+    print("LAB_BACKUP sandbox")
+    backup_unit("")
+    ours = LIBRARY / "ajeno"
+    ours.write_text("de otra cuenta")
+    os.chown(ours, 65534, 65534)
+    ours.chmod(0o600)
+    job = follow(backup("configure", enabled=True, keep=2))
+    assert outcome(job) == ("succeeded", None, "not_needed"), job
+    assert timer_state() == "enabled"
+    subprocess.run(["systemctl", "is-active", "--quiet", DAILY + ".timer"], check=True)
+    job = follow(backup("run"))
+    assert outcome(job) == ("succeeded", None, "not_needed"), job
+    first, = json.loads(call("/api/v1/backup"))["copies"]
+    assert first["checked"]["files"] == first["files"] >= 2, first
+    saved = (COPIES / first["id"] / "Biblioteca/ajeno").stat()
+    assert (saved.st_uid, saved.st_gid, saved.st_mode & 0o777) == (65534, 65534, 0o600), saved
+    assert COPIES.stat().st_mode & 0o777 == 0o700
+    print("LAB_BACKUP copied and checked", first["files"], "files")
+    before = len(json.loads(call("/api/v1/jobs"))["jobs"])
+    subprocess.run(["systemctl", "start", DAILY + ".service"], check=True)
+    jobs = json.loads(call("/api/v1/jobs"))["jobs"]
+    assert len(jobs) == before + 1 and jobs[0]["operation"] == "backup.run", jobs[0]
+    job = follow(jobs[0]["id"])
+    assert outcome(job) == ("succeeded", None, "not_needed"), job
+    second = json.loads(call("/api/v1/backup"))["copies"][0]["id"]
+    assert (COPIES / second / "Biblioteca/ajeno").stat().st_ino == saved.st_ino
+    print("LAB_BACKUP scheduled, unchanged files linked")
+    backup_unit("ExecStartPre=/bin/sleep 60\n")
+    job = backup("run")
+    assert follow(job, "copy")["step"] == "copy"
+    kill_backup(BACKUP)
+    job = follow(job)
+    assert outcome(job) == ("failed", "copy_failed", "kept"), job
+    job = backup("run")
+    assert follow(job, "copy")["step"] == "copy"
+    kill_backup(EXECUTOR)
+    job = follow(job)
+    assert outcome(job) == ("failed", "interrupted", "kept"), job
+    assert json.loads(call("/api/v1/system"))["backup"]["last"]["error"] == "interrupted"
+    backup_unit("")
+    print("LAB_BACKUP unit and executor killed")
+    job = follow(backup("run"))
+    assert outcome(job) == ("succeeded", None, "not_needed"), job
+    copies = json.loads(call("/api/v1/backup"))["copies"]
+    assert len(copies) == 2 and first["id"] not in [copy["id"] for copy in copies], copies
+    listed = subprocess.check_output(["/usr/local/bin/confitura", "copias"], text=True)
+    assert copies[0]["id"] in listed and "comprobada" in listed, listed
+    job = follow(backup("configure", enabled=False, keep=2))
+    assert outcome(job) == ("succeeded", None, "not_needed") and timer_state() == "disabled", job
+    job = follow(request_change(roles))
+    assert outcome(job) == ("succeeded", None, "not_needed"), job
+    print("LAB_BACKUP retention and disabled")
+
+
 def cut_power(roles):
     """Deja un cambio a medias y corta la máquina sin sincronizar los discos."""
     job = follow(request_change({}))
@@ -439,8 +540,9 @@ if stage == "setup":
     check_sandbox()
 # El panel lee el historial con su propia identidad y este sobrevive a la reinstalación y al reinicio.
 jobs = json.loads(call("/api/v1/jobs"))["jobs"]
-assert [job["state"] for job in jobs[-3:]] == ["failed", "succeeded", "succeeded"], jobs
-assert all(job["origin"] == "terminal" for job in jobs[-3:])
+if len(jobs) < 50:  # Solo se devuelven los 50 últimos.
+    assert [job["state"] for job in jobs[-3:]] == ["failed", "succeeded", "succeeded"], jobs
+    assert all(job["origin"] == "terminal" for job in jobs[-3:])
 assert json.loads(call("/api/v1/jobs/" + jobs[0]["id"]))["job"] == jobs[0]
 assert answer("lab.probe", {"mode": "mount"}, str(uuid.uuid4())) == {"error": "unknown_operation"}
 assert jobs[0]["id"] in subprocess.check_output(["/usr/local/bin/confitura", "trabajos"], text=True)
@@ -465,6 +567,7 @@ if extra:
         check_apply(single)
         check_shared(single, choice)
         check_format(choice)
+        check_backup(choice)
     elif stage == "cut":
         subprocess.run(["systemctl", "stop", "smbd.service"], check=True)  # Sigue habilitado.
         cut_power(choice)

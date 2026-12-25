@@ -210,6 +210,38 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sent, [("app.manage", {"app": "samba", "action": "stop"}, body["request_id"])])
             self.assertEqual((await self.post("../apps/manage", **{**body, "action": "purge"})).status, 400)
 
+    async def test_backup(self):
+        self.assertEqual((await self.get("/api/v1/backup")).status, 401)
+        await self.post("setup", code=self.code, password=self.password)
+        self.assertEqual((await self.get("/api/v1/backup")).status, 503)
+        self.assertIsNone((await (await self.get("/api/v1/system")).json())["backup"])
+        received = []
+
+        def parse(args):
+            received.append(args)
+            return args, {}
+
+        operations = {"backup." + name: Operation((), parse, lambda params, step, job: None, None)
+                      for name in ("configure", "run", "check")}
+        executor = Executor(self.state, {os.getuid(): "panel"}, operations, (),
+                            queries={"backup.status": lambda: {"late": False}, "backup.list": lambda: {"copies": []}})
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(self.state / "executor.sock"))
+            listener.listen()
+            threading.Thread(target=executor.serve, args=(listener,), daemon=True).start()
+            self.assertEqual(await (await self.get("/api/v1/backup")).json(), {"copies": []})
+            self.assertEqual((await (await self.get("/api/v1/system")).json())["backup"], {"late": False})
+            key = {"request_id": str(uuid.uuid4())}
+            for action, bad in (("run", {}), ("run", {**key, "keep": 1}), ("check", key), ("configure", key)):
+                self.assertEqual((await self.post("../backup/" + action, **bad)).status, 400)
+            self.assertEqual((await self.post("../backup/otra", **key)).status, 404)
+            self.assertEqual((await self.post("../backup/run", origin="https://otro.local", **key)).status, 403)
+            self.assertEqual(received, [])
+            self.assertEqual((await self.post("../backup/run", **key)).status, 202)
+            with executor.busy:
+                pass
+        self.assertEqual(received, [{}])
+
     async def test_format(self):
         await self.post("setup", code=self.code, password=self.password)
         for bad in ({}, {"disk": 1}, {"disk": "x", "y": 1}):
