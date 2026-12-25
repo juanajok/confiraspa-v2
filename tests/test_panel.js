@@ -505,10 +505,62 @@ async function test() {
   await poll();
   await following;
   assert.match(ui.trabajoApps.textContent, /listo[^]*192\.168\.1\.5\\Biblioteca[^]*familia/);
-  assert.match(ui.planApps.children[0].children.at(-1).textContent, /cambiar contraseña/);
+  const control = text => ui.planApps.children[0].children.find(item => item.textContent === text);
+  assert.ok(control('Repetir o cambiar contraseña…'));
   appJobs = [{...ended, state: 'failed', error: 'start_failed', recovery: 'repeat'}];
   await openCatalog();
-  assert.match(ui.trabajoApps.textContent, /no arranca[^]*repetir la instalación/);
+  assert.match(ui.trabajoApps.textContent, /no arranca[^]*repetir la operación/);
+  // Detener, iniciar, actualizar y desinstalar lo que instaló Confitura.
+  const managedPlan = running => ({apps: [{...app, id: 'samba', name: 'Samba', status: 'managed', installed: true, running}],
+    roles: [], kept: [], backup: null});
+  await reviewApps(200, managedPlan(true));
+  assert.equal(control('Iniciar'), undefined);
+  replies.push([0]);
+  await control('Detener').onclick();
+  assert.match(ui.avisoApps.textContent, /no se hará dos veces/);
+  const stopRequest = JSON.parse(calls.at(-1).options.body);
+  assert.equal(stopRequest.action, 'stop');
+  const finishManage = (action, after) => {
+    const job = {id: 'j10', operation: 'app.manage', summary: {app: 'samba', action}, state: 'succeeded', finished_at: 2};
+    appJobs = [job];
+    replies.push([200, {job}], [200, catalogReply], [200, {jobs: appJobs}], [200, after]);
+  };
+  finishManage('stop', managedPlan(false));
+  await control('Detener').onclick();
+  assert.equal(JSON.parse(calls.at(-4).options.body).request_id, stopRequest.request_id);
+  assert.match(ui.trabajoApps.textContent, /detenido[^]*al reiniciar/);
+  finishManage('start', managedPlan(true));
+  await control('Iniciar').onclick();
+  assert.match(ui.trabajoApps.textContent, /en marcha/);
+  replies.push([409]);
+  await control('Actualizar').onclick();
+  assert.match(ui.avisoApps.textContent, /otro cambio/);
+  const unsent = calls.length;
+  control('Desinstalar…').onclick();
+  assert.equal(ui.retirada.hidden, false);
+  assert.equal(focused, ui.cancelarRetirada);
+  ui.cancelarRetirada.onclick();
+  assert.equal(ui.retirada.hidden, true);
+  assert.equal(calls.length, unsent);
+  control('Desinstalar…').onclick();
+  finishManage('remove', {...planned, roles: [], kept: [], backup: null});
+  await ui.desinstalar.onclick();
+  assert.equal(JSON.parse(calls.at(-4).options.body).action, 'remove');
+  assert.equal(ui.retirada.hidden, true);
+  assert.match(ui.trabajoApps.textContent, /desinstalado[^]*se conservan/);
+  assert.ok(control('Instalar Samba…'));
+  appJobs = [{id: 'j11', operation: 'app.manage', summary: {action: 'update'}, state: 'failed', error: 'update_failed',
+    recovery: 'running', finished_at: 3}];
+  await openCatalog();
+  assert.match(ui.trabajoApps.textContent, /Actualizando Samba: ha fallado[^]*sigue en marcha/);
+  // Los códigos de error y recuperación del servidor tienen texto en el panel.
+  const source = fs.readFileSync(path.join(__dirname, '../src/confitura/apps.py'), 'utf8');
+  for (const block of ['ERRORS', 'RECOVERY']) {
+    const [, body] = source.match(new RegExp('^' + block + ' = \\{([^]*?)\\}$', 'm'));
+    for (const [, code] of body.matchAll(/"([a-z_]+)":/g)) {
+      assert.match(read('panel.js'), new RegExp('\\b' + code + ': \''), code);
+    }
+  }
   // Una lectura automática lenta no bloquea los botones; salir la interrumpe.
   replies.push([200, {}, true], [0]);
   poll();

@@ -77,6 +77,7 @@ def plan(chosen, backup, disks, assigned, root=Path("/")):
         ready = installed(app, root)
         apps.append({
             "id": app, "name": spec["name"], "installed": ready, "status": status(app, root),
+            "running": applications.running(root) if app in applications.APPS else None,
             # Solo se explica lo que no ha elegido la persona.
             "required_by": [] if app in chosen else [
                 APPS[other]["name"] for other in selected if any(app in group for group in APPS[other]["requires"])],

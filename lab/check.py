@@ -414,6 +414,7 @@ call("/api/v1/catalog", expected=401)
 call("/api/v1/catalog/plan", {"apps": [], "backup": False}, 401)
 call("/api/v1/apps/plan", {"app": "samba"}, 401)
 call("/api/v1/apps/install", {"app": "samba"}, 401)
+call("/api/v1/apps/manage", {"app": "samba"}, 401)
 if stage != "repeat":
     # El arranque de ensayo omite el disparo inicial de udev, que publica los UUID.
     subprocess.run(["udevadm", "trigger", "--subsystem-match=block", "--action=add"], check=True)

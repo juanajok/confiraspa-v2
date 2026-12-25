@@ -25,6 +25,20 @@ for package in debs/*.deb; do
 done
 ls payload/debs/samba_*.deb >/dev/null || { echo 'Faltan paquetes. Ejecuta bash lab/packages.sh.' >&2; exit 1; }
 chmod 644 payload/debs/*.deb
+# Dos versiones posteriores de ensayo, con todas sus bibliotecas, para probar la actualización.
+for lab in lab1 lab2; do
+    mkdir -p "payload/$lab"
+    for package in debs/*samba4* debs/*4.22*dfsg*; do
+        name=${package##*/}
+        rm -rf repack
+        dpkg-deb -R "$package" repack
+        sed -i "/^Version:\|^Depends:\|^Pre-Depends:\|^Breaks:\|^Replaces:\|^Provides:/s/dfsg-\([0-9]*+deb13u[0-9]*\)/dfsg-\1+$lab/g" repack/DEBIAN/control
+        dpkg-deb --root-owner-group -Zgzip -z1 -b repack "payload/$lab/${name%%_*}_$lab.deb" >/dev/null
+    done
+    rm -rf repack
+    chmod 644 "payload/$lab"/*.deb
+    (cd "payload/$lab" && dpkg-scanpackages . /dev/null >Packages && chmod 644 Packages)
+done
 date +%s >payload/epoch
 (cd payload/debs && dpkg-scanpackages . /dev/null >Packages && chmod 644 Packages)
 echo 'deb [trusted=yes] file:/lab/debs ./' >source

@@ -88,6 +88,100 @@ class Samba:
         self.access()
         self.disk()
         self.password()
+        self.manage()
+        self.update()
+        self.reinstall()
+
+    def act(self, action, step=None):
+        body = {"app": "samba", "action": action, "request_id": str(uuid.uuid4())}
+        return self.follow(json.loads(self.call("/api/v1/apps/manage", body, 202))["job"]["id"], step)
+
+    def done(self, action):
+        job = self.act(action)
+        assert self.outcome(job) == ("succeeded", None, "not_needed"), job
+
+    def manage(self):
+        self.done("stop")
+        assert not self.active()
+        # Detenido por la persona: ni el montaje ni un arranque lo devuelven.
+        subprocess.run(["systemctl", "stop", "media-Biblioteca.mount"], check=True)
+        subprocess.run(["systemctl", "start", "media-Biblioteca.mount"], check=True)
+        time.sleep(5)
+        assert not self.active()
+        assert subprocess.run(["systemctl", "is-enabled", "--quiet", "smbd.service"]).returncode
+        assert not json.loads(self.call("/api/v1/storage/plan", {"roles": {}}))["errors"]
+        self.done("start")
+        self.works()
+        print("LAB_SAMBA stopped and started")
+
+    @staticmethod
+    def version():
+        return subprocess.check_output(["dpkg-query", "-W", "-f", "${Version}", "samba"], text=True)
+
+    @staticmethod
+    def offer(lab):
+        """Añade el repositorio con la versión de ensayo indicada."""
+        with open(SOURCES, "a") as sources:
+            sources.write(f"\ndeb [trusted=yes] file:/lab/{lab} ./\n")
+
+    @staticmethod
+    def half():
+        """Paquetes a medias."""
+        lines = subprocess.check_output(["dpkg-query", "-W", "-f", "${db:Status-Status} ${Package}\n"], text=True)
+        return [line for line in lines.splitlines()
+                if not line.startswith(("installed ", "config-files ", "not-installed "))]
+
+    def update(self):
+        self.done("update")  # Sin versión nueva también termina bien.
+        sources = SOURCES.read_text()
+        SOURCES.write_text("deb [trusted=yes] file:/no-existe ./\n")
+        job = self.act("update")
+        SOURCES.write_text(sources)
+        assert self.outcome(job) == ("failed", "update_unavailable", "not_needed"), job
+        self.works()
+        self.offer("lab1")
+        self.done("update")
+        assert self.version().endswith("+lab1") and not self.half(), (self.version(), self.half())
+        self.works()
+        print("LAB_SAMBA updated")
+        # Se corta con unas bibliotecas nuevas y otras no: samba sigue en la versión anterior.
+        self.offer("lab2")
+        job = self.act("update", "update")
+        assert job["step"] == "update", job
+        for _ in range(600):
+            half = self.half()
+            if half:
+                break
+            time.sleep(0.1)
+        subprocess.run(["systemctl", "kill", "--signal=KILL", "confitura-app.service"], check=True)
+        cut = self.version()
+        assert half and cut.endswith("+lab1"), (half, cut)
+        job = self.follow(job["id"])
+        assert self.outcome(job) == ("failed", "interrupted", "running"), (job, half)
+        assert not self.half(), self.half()
+        self.works()
+        print("LAB_SAMBA update interrupted and running:", half)
+        self.done("update")
+        assert self.version().endswith("+lab2"), self.version()
+        self.works()
+        print("LAB_SAMBA updated after the interruption")
+
+    def reinstall(self):
+        config = Path("/etc/samba/smb.conf").read_text()
+        self.done("remove")
+        assert not Path("/usr/sbin/smbd").exists() and not self.active()
+        assert (LIBRARY / "Fotos/foto").exists() and Path("/etc/samba/smb.conf").read_text() == config
+        body = {"app": "samba", "action": "start", "request_id": str(uuid.uuid4())}
+        job = self.follow(json.loads(self.call("/api/v1/apps/manage", body, 202))["job"]["id"])
+        assert self.outcome(job) == ("failed", "app_absent", "not_needed"), job
+        old = SECRET.read_text()
+        SECRET.write_text(secrets.token_hex(12))
+        job = self.follow(self.request(SECRET.read_text()))
+        assert self.outcome(job) == ("succeeded", None, "not_needed"), job
+        self.works()
+        assert self.client("ls", password=old).returncode
+        assert self.client("get Fotos/foto recuperada").returncode == 0 and (WORK / "recuperada").exists()
+        print("LAB_SAMBA removed and reinstalled with its files")
 
     def access(self):
         for user, password in (("familia", "otra-clave-1"), ("root", "x"), (None, None)):

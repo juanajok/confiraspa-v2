@@ -235,6 +235,17 @@ def create_app(state, assets, pairing, executor=SOCKET):
                 raise web.HTTPUnprocessableEntity()
         return await submit("app.install", data)
 
+    async def manage(request):
+        if not authenticated(request):
+            raise web.HTTPUnauthorized()
+        try:
+            data = await request.json()
+        except (ValueError, LookupError, RecursionError):
+            raise web.HTTPBadRequest()
+        if not isinstance(data, dict) or set(data) != {"app", "action", "request_id"}:
+            raise web.HTTPBadRequest()
+        return await submit("app.manage", data)
+
     async def format_plan(request):
         if not authenticated(request):
             raise web.HTTPUnauthorized()
@@ -321,6 +332,7 @@ def create_app(state, assets, pairing, executor=SOCKET):
     app.router.add_post("/api/v1/catalog/plan", apps_plan)
     app.router.add_post("/api/v1/apps/plan", install_plan)
     app.router.add_post("/api/v1/apps/install", install)
+    app.router.add_post("/api/v1/apps/manage", manage)
     app.router.add_get("/api/v1/jobs", jobs)
     app.router.add_get("/api/v1/jobs/{job:[0-9a-f]{16}}", jobs)
     return app

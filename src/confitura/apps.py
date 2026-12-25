@@ -26,7 +26,8 @@ from .mounts import NAMES, ROLES, assigned
 from .storage import inventory
 from .system import unit_installed
 
-STEPS = ("check", "download", "install", "configure", "start", "verify", "restore")
+STEPS = ("check", "download", "install", "configure", "start", "verify", "restore", "stop", "update", "remove")
+ACTIONS = ("start", "stop", "update", "remove")
 UNIT = "confitura-app.service"
 RUN = Path("/run/confitura-app")
 # La unidad se detiene a los 30 minutos. El ejecutor espera algo más.
@@ -100,10 +101,18 @@ ENVIRONMENT = {"DEBIAN_FRONTEND": "noninteractive", "LC_ALL": "C.UTF-8",
                # Conserva la configuración que se escribe antes de instalar.
                "UCF_FORCE_CONFFOLD": "1"}
 APT = ("/usr/bin/apt-get", "-q", "-y", "-o", "DPkg::Lock::Timeout=300", "-o", "Dpkg::Use-Pty=0",
+       # Ante un archivo de configuración editado, se conserva: nadie puede responder a la pregunta.
+       "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold",
        "-o", "Acquire::Retries=3", "-o", "Acquire::http::Timeout=30", "-o", "Acquire::https::Timeout=30")
 # RISK: instalar puede obligar a quitar otros paquetes. --no-remove lo cancela.
 # --fix-broken permite repetir una instalación que se cortó con dependencias a medias.
 INSTALL = ("install", "--no-remove", "--no-install-recommends", "--fix-broken", "samba")
+UPGRADE = ("install", "--only-upgrade", "--no-remove", "--no-install-recommends", "samba")
+# Sin nombrar samba: así apt acepta terminar una actualización cortada entre dos bibliotecas.
+FIX = ("install", "--fix-broken", "--no-remove", "--no-install-recommends")
+CONFIGURE = ("/usr/bin/dpkg", "--force-confdef", "--force-confold", "--configure", "-a")
+# RISK: remove conserva la configuración y las cuentas. purge las borraría: no se usa nunca.
+REMOVE = ("remove", "samba")
 
 
 # Vista previa, sin permisos especiales
@@ -120,11 +129,16 @@ def status(root=Path("/")):
         return "foreign"
 
 
+def running(root=Path("/"), command=command):
+    """None si no la gestiona Confitura."""
+    if status(root) != "managed":
+        return None
+    return command("/usr/bin/systemctl", "is-active", "--quiet", SERVICE)
+
+
 def in_use(root=Path("/"), command=command):
     """Funciones que está usando una aplicación en marcha: no se pueden cambiar."""
-    if status(root) == "managed" and command("/usr/bin/systemctl", "is-active", "--quiet", SERVICE):
-        return {SHARE: APPS["samba"]}
-    return {}
+    return {SHARE: APPS["samba"]} if running(root, command) else {}
 
 
 def _warnings(root):
@@ -207,31 +221,33 @@ class Install:
         disks = self.inventory()
         if preview(params["app"], disks, self.assigned(disks or []), self.root)["plan_id"] != params["plan_id"]:
             raise Failure("plan_changed")
+        # SECURITY: la contraseña solo pasa por memoria. La unidad borra el archivo al leerlo.
+        self._perform(job, step, {"action": "install", "password": params["password"]}, "install_failed")
+
+    def _perform(self, job, step, request, interrupted):
         try:
             self.state.mkdir(mode=0o700, exist_ok=True)
-            # SECURITY: la contraseña solo pasa por memoria. La unidad borra el archivo al leerlo.
-            store(self.requests / "request.json", {"job": job, "action": "install", "password": params["password"]})
+            store(self.requests / "request.json", {"job": job, **request})
         except OSError:
             self._withdraw()
             raise Failure("save_failed")
         self._start(job, step)
         result = self._result(job)
-        if result.get("state") != "done":
+        if result.get("state") not in ("done", "failed"):
             # Sin resultado final, la unidad se detuvo a medias.
-            if result.get("state") != "failed":
-                result = self._repair(job)
-                raise Failure("install_failed", result.get("recovery") or "manual")
-            raise Failure(result["error"], result["recovery"])
+            result = {**self._repair(job), "error": interrupted}
+        if result.get("state") != "done":
+            raise Failure(result["error"], result.get("recovery") or "manual")
 
     def recover(self, job):
         """Nunca repite la instalación: la contraseña ya no existe. Repara y deja la aplicación detenida."""
         self._withdraw()
         self._start(job["id"])  # Si la unidad sigue en marcha, espera a que termine.
         result = self._result(job["id"])
+        if result.get("state") not in ("done", "failed"):
+            result = {**self._repair(job["id"]), "error": "interrupted"}
         if result.get("state") == "done":
             return "succeeded", None, "not_needed"
-        if result.get("state") != "failed":
-            result = {**self._repair(job["id"]), "error": "interrupted"}
         return "failed", result["error"], result.get("recovery") or "manual"
 
     def _repair(self, job):
@@ -239,7 +255,7 @@ class Install:
         store(self.requests / "request.json", {"job": job, "action": "repair"})
         self._start(job)
         result = self._result(job)
-        return result if result.get("state") == "failed" else {}
+        return result if result.get("state") in ("done", "failed") else {}
 
     def _start(self, job, step=None):
         worker = threading.Thread(target=self.command, args=("/usr/bin/systemctl", "start", UNIT),
@@ -267,6 +283,22 @@ class Install:
             return result if result["job"] == job else {}
         except (OSError, ValueError, KeyError, TypeError):
             return {}
+
+
+class Manage(Install):
+    """Inicia, detiene, actualiza o desinstala lo que instaló Confitura."""
+
+    @staticmethod
+    def parse(args):
+        if set(args) != {"app", "action"} or not all(isinstance(v, str) for v in args.values()):
+            raise ValueError
+        if args["app"] not in APPS or args["action"] not in ACTIONS:
+            raise ValueError
+        return args, dict(args)
+
+    def run(self, params, step, job):
+        step("check")
+        self._perform(job, step, {"action": params["action"]}, "interrupted")
 
 
 # Unidad confitura-app.service
@@ -326,6 +358,8 @@ class Installer:
         try:
             if request["action"] == "repair":
                 self._repair()
+            elif request["action"] in ACTIONS:
+                self._manage(request["action"])
             else:
                 self._install(request["password"])
             self.result["state"] = "done"
@@ -372,7 +406,7 @@ class Installer:
                 raise Failure("no_space")
             self._step("download")
             self._download()
-        journal = {"active": not fresh and self._systemctl("is-active", "--quiet", SERVICE), "fresh": fresh,
+        journal = {"job": self.result["job"], "action": "install", "active": not fresh and self._systemctl("is-active", "--quiet", SERVICE), "fresh": fresh,
                    "files": {name: self._read(name) for name in (CONF, DROPIN)}}
         store(self.journal, journal)
         try:
@@ -386,18 +420,31 @@ class Installer:
         """Todavía no cambia la configuración ni instala nada nuevo."""
         if self.package() != "absent":
             # Resto de una instalación interrumpida. Si no basta, apt-get completa lo que falte.
-            self.execute("/usr/bin/dpkg", "--configure", "-a")
+            self.execute(*CONFIGURE)
         # Un repositorio ajeno caído no debe impedirlo: si faltan los paquetes, falla el paso siguiente.
         self.execute(*APT, "update")
-        if not self.execute(*APT, "--simulate", *INSTALL):
-            raise Failure("packages_unavailable")
-        # apt no espera si otra actualización está descargando.
+        self._fetch(INSTALL)
+
+    def _fetch(self, command):
+        if not self.execute(*APT, "--simulate", *command):
+            # Puede ser el resto de una operación cortada.
+            if not self._complete() or not self.execute(*APT, "--simulate", *command):
+                raise Failure("packages_unavailable")
+        self._insist("download_failed", "--download-only", *command)
+
+    def _insist(self, error, *command):
+        """apt no espera si otra actualización está consultando o descargando."""
         for wait in (10, 30, None):
-            if self.execute(*APT, "--download-only", *INSTALL):
+            if self.execute(*APT, *command):
                 return
             if wait:
                 self.sleep(wait)
-        raise Failure("download_failed")
+        raise Failure(error)
+
+    def _complete(self):
+        """RISK: termina también otros paquetes a medias, como pide dpkg tras un corte. No quita ninguno."""
+        self.execute(*CONFIGURE)
+        return self.execute(*APT, *FIX)
 
     def _change(self, password, fresh, journal):
         self._step("install" if fresh else "configure")
@@ -436,9 +483,7 @@ class Installer:
         self._systemctl("disable", "--now", "nmbd.service")  # Sin NetBIOS no hace falta.
         if not self._systemctl("enable", SERVICE) or not self._systemctl("restart", SERVICE):
             raise Failure("start_failed")
-        self._step("verify")
-        if not self._systemctl("is-active", "--quiet", SERVICE) or not self.listening():
-            raise Failure("start_failed")
+        self._verify()
 
     def _undo(self, journal):
         """restored si queda como antes, repeat si los paquetes se quedan con Samba detenido y
@@ -463,16 +508,118 @@ class Installer:
         except (OSError, subprocess.SubprocessError):
             return "manual"
 
+    def _manage(self, action):
+        self._step("check")
+        self.journal.unlink(missing_ok=True)
+        current = status(self.root)
+        if current != "managed":
+            raise Failure("app_absent" if current == "absent" else "app_foreign")
+        if action == "start" and not self.ismount(self.root / SHARE[1:]):
+            raise Failure("disk_missing")
+        if action == "update":
+            if self.free() < FREE:
+                raise Failure("no_space")
+            self._step("download")
+            # Sin índices nuevos diría que está al día sin saberlo.
+            self._insist("update_unavailable", "-o", "APT::Update::Error-Mode=any", "update")
+            self._fetch(UPGRADE)
+        # Comprueba las dependencias sin cambiar nada: no se arrastra a otros programas.
+        if action == "remove" and not self.execute("/usr/bin/dpkg", "--simulate", "--remove", "samba"):
+            raise Failure("remove_blocked")
+        journal = {"job": self.result["job"], "action": action,
+                   "active": self._systemctl("is-active", "--quiet", SERVICE)}
+        store(self.journal, journal)
+        try:
+            {"start": self._start, "stop": self._stop, "update": self._update, "remove": self._remove}[action](journal)
+        except Exception as error:
+            code = error.error if isinstance(error, Failure) else "internal"
+            self._restoring()
+            whole = action != "update" or self._complete()
+            raise Failure(code, self._settle(journal) if whole else "manual")
+
+    def _start(self, journal):
+        self._step("start")
+        if not self._systemctl("enable", SERVICE) or not self._systemctl("start", SERVICE):
+            raise Failure("start_failed")
+        self._verify()
+
+    def _verify(self):
+        self._step("verify")
+        if not self._systemctl("is-active", "--quiet", SERVICE) or not self.listening():
+            raise Failure("start_failed")
+
+    def _stop(self, journal):
+        """También lo deshabilita: si no, volvería al reiniciar o al montar el disco."""
+        self._step("stop")
+        if not self._systemctl("disable", "--now", SERVICE) or self._systemctl("is-active", "--quiet", SERVICE):
+            raise Failure("stop_failed")
+
+    def _update(self, journal):
+        self._step("update")
+        previous = self._read(CONF)
+        done = self.execute(*APT, *UPGRADE)
+        if self._read(CONF) != previous:
+            self._write(CONF, previous)
+        if not done:
+            raise Failure("update_failed")
+        self._systemctl("daemon-reload")
+        if journal["active"]:
+            if not self._systemctl("restart", SERVICE):
+                raise Failure("start_failed")
+            self._verify()
+        else:
+            self._systemctl("stop", SERVICE)  # El paquete puede arrancarlo al actualizarse.
+
+    def _remove(self, journal):
+        self._stop(journal)
+        self._step("remove")
+        if not self.execute(*APT, *REMOVE) or self.package() == "installed":
+            raise Failure("remove_failed")
+        self._systemctl("daemon-reload")
+
+    def _settle(self, journal):
+        """Tras un fallo: running si sigue en marcha, repeat si queda detenido."""
+        try:
+            if journal["active"] and journal["action"] in ("start", "update"):
+                for _ in range(18):  # Al arrancar el equipo, el disco puede tardar en montarse.
+                    if self.ismount(self.root / SHARE[1:]):
+                        return "running" if self._systemctl("start", SERVICE) and self.listening() else "manual"
+                    self.sleep(5)
+                return "disk"  # Sigue habilitado: vuelve al montar el disco.
+            if journal["action"] == "update":
+                self._systemctl("stop", SERVICE)  # Sigue habilitado si lo estaba.
+            else:
+                self._systemctl("disable", "--now", SERVICE)
+            return "manual" if self._systemctl("is-active", "--quiet", SERVICE) else "repeat"
+        except (OSError, subprocess.SubprocessError):
+            return "manual"
+
     def _repair(self):
         self._restoring()
         try:
             journal = json.loads(self.journal.read_text())
         except FileNotFoundError:
-            raise Failure("interrupted")  # Se guarda antes del primer cambio.
-        if journal["fresh"]:
-            # RISK: termina también otros paquetes a medias, como pide dpkg tras un corte.
-            self.execute("/usr/bin/dpkg", "--configure", "-a")
-        recovery = self._undo(journal)
+            journal = {}
+        # Se guarda antes del primer cambio. El de otro trabajo describe un estado anterior.
+        if journal.get("job") != self.result["job"]:
+            raise Failure("interrupted")
+        action, whole = journal["action"], True
+        if action == "remove":
+            self.execute(*CONFIGURE)
+            if self.package() not in ("installed", "absent"):
+                self.execute(*APT, *REMOVE)  # Se cortó mientras borraba los archivos.
+            if self.package() == "absent":
+                self._systemctl("daemon-reload")
+                return
+        elif action == "update":
+            whole = self._complete()
+            if self.package() != "installed":  # Se cortó al desempaquetarlo. La versión nueva está descargada.
+                whole = self.execute(*APT, *INSTALL)
+        elif journal.get("fresh"):
+            self.execute(*CONFIGURE)
+        recovery = self._undo(journal) if action == "install" else self._settle(journal)
+        if not whole:
+            recovery = "manual"
         self.journal.unlink()
         raise Failure("interrupted", recovery)
 
@@ -518,8 +665,17 @@ ERRORS = {
     "folder_failed": "No se ha podido preparar la carpeta Biblioteca.",
     "start_failed": "Samba no arranca. Revisa sudo journalctl -u smbd.service -n 50",
     "save_failed": "No se ha podido guardar la petición.",
+    "app_absent": "Samba no está instalado.",
+    "stop_failed": "Samba no se detiene.",
+    "update_unavailable": "No se han podido consultar las actualizaciones. Revisa la conexión a Internet. "
+                          "Si el equipo se está actualizando, espera a que termine.",
+    "update_failed": "La actualización de los paquetes no ha terminado.",
+    "remove_blocked": "Otro programa instalado necesita Samba. Desinstálalo antes.",
+    "remove_failed": "No se ha podido desinstalar.",
 }
-RECOVERY = {"repeat": "Samba ha quedado detenido. Puedes repetir la instalación.",
+RECOVERY = {"repeat": "Samba ha quedado detenido. Puedes repetir la operación.",
+            "running": "Samba sigue en marcha.",
+            "disk": "Samba volverá a arrancar cuando se monte el disco de Biblioteca.",
             "password": "Samba sigue en marcha, pero la contraseña puede ser ya la nueva. Repite el cambio."}
 
 

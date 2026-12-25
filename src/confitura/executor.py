@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from .apply import Storage
-from .apps import Install, in_use
+from .apps import Install, Manage, in_use
 from .formatting import Format
 from .jobs import Failure, Jobs
 
@@ -238,7 +238,8 @@ def main(operations=None):
     state = Path(os.environ["STATE_DIRECTORY"])
     if operations is None:
         operations = {"storage.apply": Storage(state, in_use=in_use).operation(),
-                      "storage.format": Format(state).operation(), "app.install": Install(state).operation()}
+                      "storage.format": Format(state).operation(), "app.install": Install(state).operation(),
+                      "app.manage": Manage(state).operation()}
     executor = Executor(state, peers, operations)
     executor.recover()
     executor.serve(socket.socket(fileno=3))
