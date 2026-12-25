@@ -97,7 +97,7 @@ class Listener(socket.socket):
     @web.middleware
     async def track(self, request, handler):
         entry = self.connections.get(request.transport and request.transport.get_extra_info("peername"))
-        if entry:
+        if entry:  # protect ya ha leído el cuerpo: hasta entonces se puede desplazar.
             entry[1] = None
         try:
             response = await handler(request)
@@ -182,16 +182,23 @@ def forget_owner(state, reset):
         if all(map(regular, state.glob("admin.sqlite*"))) and db.exists():
             with closing(sqlite3.connect(db)) as conn:
                 conn.set_progress_handler(lambda: 1, 1_000_000)  # Corta una consulta sin fin.
+                if hasattr(conn, "setlimit"):  # Y un valor enorme. Python 3.11 o posterior.
+                    conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 65536)
                 if conn.execute("SELECT 1 FROM wizard").fetchone():
                     progress = wizard.parse(wizard.load(conn))
     except Exception as error:
         print("Se descarta el avance del asistente:", type(error).__name__, file=sys.stderr)
     for path in list(state.iterdir()):
+        if path.name == "stopped-services" and regular(path):
+            continue  # Lo mantiene el administrador.
         if path.is_dir() and not path.is_symlink():
             # Una carpeta sin permisos no se puede vaciar, pero sí apartar.
             aside = state / ("descartado-" + secrets.token_hex(8))
             path.rename(aside)
-            shutil.rmtree(aside, ignore_errors=True)
+            try:
+                shutil.rmtree(aside, ignore_errors=True)
+            except RecursionError:
+                pass  # Demasiado anidada. Ya está apartada y no estorba.
         else:
             path.unlink()
     with closing(sqlite3.connect(db)) as conn, conn:
@@ -202,7 +209,7 @@ def forget_owner(state, reset):
 
 
 def create_app(state, assets, pairing, executor=SOCKET, port=None):
-    app = web.Application(middlewares=[*([port.track] if port else []), protect], client_max_size=4096)
+    app = web.Application(middlewares=[protect, *([port.track] if port else [])], client_max_size=4096)
     db = state / "admin.sqlite"
     if pairing.get("reset"):
         forget_owner(state, pairing["reset"])

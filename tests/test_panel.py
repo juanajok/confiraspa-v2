@@ -239,13 +239,20 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
                 conn.execute("CREATE VIEW wizard AS WITH RECURSIVE n(data) AS (SELECT 1 UNION ALL SELECT data + 1 FROM n)"
                              " SELECT data FROM n WHERE data < 0")
 
-        for number, damage in enumerate((lambda: db.write_bytes(b"no es una base de datos" * 100), folder, nested, endless,
+        def huge():
+            with closing(sqlite3.connect(db)) as conn, conn:
+                conn.execute("DROP TABLE wizard")
+                conn.execute("CREATE VIEW wizard AS SELECT hex(zeroblob(100000000)) AS data")
+
+        (self.state / "stopped-services").write_text("smbd.service\n")
+        for number, damage in enumerate((huge, lambda: db.write_bytes(b"no es una base de datos" * 100), folder, nested, endless,
                                          lambda: os.mkfifo(self.state / "admin.sqlite-wal"))):
             damage()
             self.pair["reset"] = f"dos-{number}"
             with redirect_stderr(io.StringIO()):
                 await self.start()
             self.assertTrue((await (await self.get("/api/v1/auth/session")).json())["setup"])
+            self.assertEqual((self.state / "stopped-services").read_text(), "smbd.service\n")
             await self.runner.cleanup()
             for path in self.state.glob("descartado-*"):
                 path.chmod(0o700)
@@ -278,7 +285,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
                     partial.append((reader, writer))
                 answers = [await asyncio.wait_for(reader.read(), 8) for reader, _ in partial]
                 self.assertEqual(answers[:2], [b"", b""])
-                self.assertIn(b"408", answers[2].split(b"\r\n")[0])
+                self.assertIn(answers[2].split(b"\r\n")[0], (b"", b"HTTP/1.1 408 Request Timeout"))
                 for reader, _ in idle[:server.PEER_CONNECTIONS]:
                     self.assertEqual(await asyncio.wait_for(reader.read(), 8), b"")
                 # Un cliente que encadena peticiones sin leer las respuestas.
@@ -296,6 +303,13 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
                         idle.append(await asyncio.open_connection(*address, local_addr=(peer, 0)))
                 await asyncio.sleep(0.2)
                 self.assertLessEqual(sum(ip != "127.0.0.1" for ip, _ in port.connections), 40)
+                # Tampoco protege su sitio quien anuncia un cuerpo y no lo envía.
+                for peer in ("127.0.0.6", "127.0.0.7"):
+                    for _ in range(20):
+                        reader, writer = await asyncio.open_connection(*address, ssl=self.client_tls, local_addr=(peer, 0),
+                                                                       server_hostname="127.0.0.1")
+                        writer.write(head.encode())
+                        idle.append((reader, writer))
                 for source in ("127.0.0.1", "127.0.0.9"):
                     async with ClientSession(connector=TCPConnector(local_addr=(source, 0))) as client:
                         async with client.get(url + "/", ssl=self.client_tls) as answer:

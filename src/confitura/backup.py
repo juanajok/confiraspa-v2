@@ -490,9 +490,10 @@ class Copier:
         # antes para que un corte no deje una a medias.
         copies = listing(self.folder, self.now())
         saved = {copy["id"] for copy in copies[:keep]}
-        # Si el reloj retrocedió, el nombre es posterior a la fecha real: vale la guardada.
-        # copies va de la más reciente a la más antigua: queda la primera de cada día.
-        dates = {copy["id"]: min(copy["finished"] or moment(copy["id"], self.now()), self.now()) for copy in copies}
+        # Si el reloj retrocedió, el nombre es posterior a la fecha real: vale la guardada. Una fecha
+        # futura cuenta como reciente: el reloj puede ir atrasado. copies va de la más reciente a la
+        # más antigua: queda la primera de cada día.
+        dates = {copy["id"]: copy["finished"] or moment(copy["id"], self.now()) for copy in copies}
         saved.update({int(date // 86400): name for name, date in dates.items() if date > self.now() - RECENT}.values())
         saved.update([copy["id"] for copy in copies if copy["checked"] and not copy["differs"]][:1])
         saved.update([copy["id"] for copy in copies if copy["differs"]][:1])

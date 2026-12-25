@@ -36,6 +36,7 @@ RECOVER = "confitura-recover.service"
 # incluye los discos ni las aplicaciones, que la actualización no toca.
 TRACKED = ("opt/confitura", "etc/confitura", "usr/local/bin/confitura", UNITS + "/confitura*",
            UNITS + "/*.wants/confitura*", "etc/tmpfiles.d/confitura.conf",
+           UNITS + "/smbd.service.d/confitura.conf",
            "var/lib/confitura-executor/jobs.sqlite*")
 # SECURITY: esta carpeta la controla el panel. Solo se copian estos nombres, si son archivos normales
 # y de tamaño razonable: otra cosa impediría actualizar o llenaría la tarjeta.
