@@ -137,6 +137,20 @@ def status(root=Path("/")):
         return "foreign"
 
 
+def refresh(root=Path("/")):
+    """La llama el instalador: un Samba ya instalado recibe la unidad de esta versión."""
+    path = root / DROPIN
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        return
+    if text.startswith(MARK) and text != DEPENDENCY:
+        temporary = path.with_suffix(".tmp")  # systemd solo lee los .conf.
+        temporary.write_text(DEPENDENCY)
+        temporary.chmod(0o644)
+        os.replace(temporary, path)
+
+
 def running(root=Path("/"), command=command):
     """None si no la gestiona Confitura."""
     if status(root) != "managed":

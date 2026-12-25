@@ -5,10 +5,12 @@ import hashlib
 import json
 import os
 import secrets
+import shutil
 import signal
 import socket
 import sqlite3
 import ssl
+import stat
 import sys
 import time
 from collections import deque
@@ -39,6 +41,11 @@ TOTAL_ATTEMPTS = 24
 CONNECTIONS = 128
 PEER_CONNECTIONS = 32
 REQUEST_SECONDS = 15
+RESPONSE_SECONDS = 60
+# Bytes que se admiten en cada conexión, que atiende una sola petición. Con más, un cliente
+# podría encadenar peticiones más deprisa de lo que se atienden y llenar la memoria.
+RECEIVED = 64 * 1024
+TRUSTED = 16
 
 
 def derive(password, salt):
@@ -57,38 +64,79 @@ class Listener(socket.socket):
         super().__init__(socket.AF_INET, socket.SOCK_STREAM)
         self.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.bind((host, port))
-        self.connections = {}  # Por dirección y puerto: [socket, desde cuándo espera, atendiendo].
+        self.connections = {}  # Por dirección y puerto: [socket, hora límite o None mientras se atiende].
+        self.trusted = deque(maxlen=TRUSTED)  # Direcciones que han entrado desde que arrancó el panel.
 
     def accept(self):
         conn, peer = super().accept()
         self.connections = {key: value for key, value in self.connections.items() if value[0].fileno() != -1}
-        if (not local_peer(peer[0]) or len(self.connections) >= CONNECTIONS
+        if (not local_peer(peer[0])
                 or sum(address == peer[0] for address, _ in self.connections) >= PEER_CONNECTIONS):
             conn.close()
             raise BlockingIOError  # Para asyncio, no había ninguna conexión pendiente.
-        self.connections[peer] = [conn, time.monotonic(), False]
+        # El propio equipo y quien ya ha entrado no compiten por sitio con los desconocidos. De estos,
+        # el nuevo desplaza al que lleva más tiempo sin completar su petición.
+        known = {"127.0.0.1", *self.trusted}
+        others = [key for key in self.connections if key[0] not in known]
+        if peer[0] not in known and len(others) >= CONNECTIONS:
+            waiting = [key for key in others if self.connections[key][1] is not None]
+            if not waiting:
+                conn.close()
+                raise BlockingIOError
+            self._close(self.connections.pop(waiting[0])[0])
+        self.connections[peer] = [conn, time.monotonic() + REQUEST_SECONDS]
         return conn, peer
+
+    @staticmethod
+    def _close(conn):
+        try:
+            conn.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass  # Ya se había cerrado.
 
     @web.middleware
     async def track(self, request, handler):
         entry = self.connections.get(request.transport and request.transport.get_extra_info("peername"))
-        if not entry:
-            return await handler(request)
-        entry[2] = True
+        if entry:
+            entry[1] = None
         try:
-            return await handler(request)
+            response = await handler(request)
+            response.force_close()
+            return response
+        except web.HTTPException as answer:
+            answer.force_close()
+            raise
         finally:
-            entry[1:] = time.monotonic(), False
+            if entry:
+                entry[1] = time.monotonic() + RESPONSE_SECONDS  # Para un móvil lento.
 
     async def expire(self):
         while True:
             await asyncio.sleep(REQUEST_SECONDS / 5)
-            for conn, since, busy in list(self.connections.values()):
-                if not busy and time.monotonic() - since > REQUEST_SECONDS:
-                    try:
-                        conn.shutdown(socket.SHUT_RDWR)
-                    except OSError:
-                        pass  # Ya se había cerrado.
+            for conn, limit in list(self.connections.values()):
+                if limit is not None and time.monotonic() > limit:
+                    self._close(conn)
+
+
+class Gate(asyncio.Protocol):
+    """Pasa a aiohttp lo que llega y corta la conexión si envía demasiado."""
+
+    def __init__(self, protocol):
+        self.protocol, self.received = protocol, 0
+        self.eof_received = protocol.eof_received
+        self.connection_lost = protocol.connection_lost
+        self.pause_writing, self.resume_writing = protocol.pause_writing, protocol.resume_writing
+
+    def connection_made(self, transport):
+        self.transport = transport
+        self.protocol.connection_made(transport)
+
+    def data_received(self, data):
+        self.received += len(data)
+        if self.received > RECEIVED:
+            self.transport.abort()
+        else:
+            self.protocol.data_received(data)
 
 
 @web.middleware
@@ -113,36 +161,51 @@ async def protect(request, handler):
     return response
 
 
-def forget_owner(db, reset):
-    """Aplica una vez el restablecimiento que pide root. Conserva el avance del asistente."""
-    progress = None
+def forget_owner(state, reset):
+    """Aplica una vez el restablecimiento que pide root. Conserva el avance del asistente.
+
+    SECURITY: quien haya controlado el panel ha podido dejar cualquier cosa en esta carpeta, como
+    un disparador que devuelva la cuenta. Se vacía y se crea otra base de datos.
+    """
+    mark, db, progress = state / "restablecido", state / "admin.sqlite", None
+
+    def regular(path):
+        info = path.lstat()
+        return stat.S_ISREG(info.st_mode) and info.st_size <= 16 * 1024 * 1024
+
     try:
-        with closing(sqlite3.connect(db)) as conn:
-            conn.execute("CREATE TABLE IF NOT EXISTS applied (reset TEXT)")
-            if conn.execute("SELECT 1 FROM applied WHERE reset = ?", (reset,)).fetchone():
-                return
-            wizard.prepare(conn)
-            if conn.execute("SELECT 1 FROM wizard").fetchone():
-                progress = wizard.parse(wizard.load(conn))
-    except (sqlite3.Error, ValueError, KeyError, TypeError):
-        pass  # Una base de datos dañada también se sustituye.
-    # SECURITY: se crea otra. En la anterior, quien hubiera controlado el panel podría haber
-    # dejado un disparador que devolviera la cuenta.
-    for suffix in ("-journal", "-wal", "-shm", ""):
-        db.with_name(db.name + suffix).unlink(missing_ok=True)
+        if regular(mark) and mark.read_text() == reset:
+            return
+    except (OSError, ValueError):
+        pass  # Todavía no se ha aplicado.
+    try:
+        if all(map(regular, state.glob("admin.sqlite*"))) and db.exists():
+            with closing(sqlite3.connect(db)) as conn:
+                conn.set_progress_handler(lambda: 1, 1_000_000)  # Corta una consulta sin fin.
+                if conn.execute("SELECT 1 FROM wizard").fetchone():
+                    progress = wizard.parse(wizard.load(conn))
+    except Exception as error:
+        print("Se descarta el avance del asistente:", type(error).__name__, file=sys.stderr)
+    for path in list(state.iterdir()):
+        if path.is_dir() and not path.is_symlink():
+            # Una carpeta sin permisos no se puede vaciar, pero sí apartar.
+            aside = state / ("descartado-" + secrets.token_hex(8))
+            path.rename(aside)
+            shutil.rmtree(aside, ignore_errors=True)
+        else:
+            path.unlink()
     with closing(sqlite3.connect(db)) as conn, conn:
-        conn.execute("CREATE TABLE applied (reset TEXT)")
-        conn.execute("INSERT INTO applied VALUES (?)", (reset,))
         wizard.prepare(conn)
         if progress:
             wizard.save(conn, progress)
+    mark.write_text(reset)
 
 
-def create_app(state, assets, pairing, executor=SOCKET, middlewares=()):
-    app = web.Application(middlewares=[*middlewares, protect], client_max_size=4096)
+def create_app(state, assets, pairing, executor=SOCKET, port=None):
+    app = web.Application(middlewares=[*([port.track] if port else []), protect], client_max_size=4096)
     db = state / "admin.sqlite"
     if pairing.get("reset"):
-        forget_owner(db, pairing["reset"])
+        forget_owner(state, pairing["reset"])
     with closing(sqlite3.connect(db)) as conn:
         conn.execute("CREATE TABLE IF NOT EXISTS owner (id INTEGER PRIMARY KEY CHECK(id=1), salt BLOB, verifier BLOB)")
         wizard.prepare(conn)
@@ -153,7 +216,7 @@ def create_app(state, assets, pairing, executor=SOCKET, middlewares=()):
 
     sessions = {}
     attempts = deque()
-    trusted = deque(maxlen=16)  # Direcciones que han entrado desde que arrancó el panel.
+    trusted = port.trusted if port else deque(maxlen=TRUSTED)
     lock = asyncio.Lock()
 
     def authenticated(request):
@@ -519,13 +582,13 @@ def create_app(state, assets, pairing, executor=SOCKET, middlewares=()):
 async def serve(app, listener, context):
     # Horizonte no envía nada comprimido. Descomprimir antes de comprobar la sesión permitiría
     # agotar la memoria con una petición pequeña.
-    runner = web.AppRunner(app, access_log=None, keepalive_timeout=10, auto_decompress=False)
+    runner = web.AppRunner(app, access_log=None, auto_decompress=False, lingering_time=2)
     await runner.setup()
     loop = asyncio.get_running_loop()
     stop = asyncio.Event()
     for name in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(name, stop.set)
-    server = await loop.create_server(runner.server, sock=listener, ssl=context, ssl_handshake_timeout=10)
+    server = await loop.create_server(lambda: Gate(runner.server()), sock=listener, ssl=context, ssl_handshake_timeout=10)
     expiring = asyncio.create_task(listener.expire())
     try:
         await stop.wait()
@@ -541,5 +604,5 @@ if __name__ == "__main__":
     context.load_cert_chain(credentials / "cert", credentials / "key")
     port = Listener(8443)
     application = create_app(Path(os.environ["STATE_DIRECTORY"]), Path("web"),
-                             json.loads((credentials / "pair").read_text()), middlewares=[port.track])
+                             json.loads((credentials / "pair").read_text()), port=port)
     asyncio.run(serve(application, port, context))

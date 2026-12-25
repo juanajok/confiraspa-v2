@@ -54,6 +54,10 @@ También podría instalar Samba o cambiar su contraseña y, con ella, leer y mod
 
 También podría actualizar Confitura, pero solo a una versión firmada y más nueva que la instalada.
 
+También podría desactivar la copia diaria, reducir las copias que se conservan y pedir otras. Con la contraseña de Samba cambiada podría dañar la Biblioteca y copiarla ya dañada. Por eso el ejecutor conserva siempre la primera copia de cada uno de los últimos siete días. **Pasado ese plazo sin que nadie lo note, no quedaría ninguna copia buena.**
+
+[Resultado de la auditoría de privilegios](auditoria.md).
+
 ## Protocolo
 
 Cada conexión lleva una petición y una respuesta, en una línea JSON de hasta 16 KiB y con 5 segundos para enviarla. La petición tiene `op` y `args`, y las que crean un trabajo añaden `request_id`. Una clave desconocida, ausente o de otro tipo se rechaza.
@@ -109,7 +113,7 @@ No existe el estado «pendiente» porque no hay cola. Se conservan los 200 últi
 
 **Secretos.** El trabajo nunca guarda la salida de los comandos ni líneas de `fstab` ajenas a Confitura. El panel traduce los códigos de error a textos propios. La contraseña de Samba tampoco entra en el resumen: solo pasa por un archivo en memoria que se [borra al leerlo](#contraseña).
 
-**Exclusión.** Cada trabajo toma también los bloqueos del instalador de Confitura y del `install.sh` de Confiraspa. Así no coinciden dos escrituras de `fstab` ni una actualización reinicia el ejecutor a medias. El del instalador está en `/run/lock` para que el ejecutor pueda abrirlo. Al arrancar, la revisión de trabajos interrumpidos espera a que quede libre. Una edición manual no usa bloqueos y se detecta comparando el archivo justo antes de sustituirlo. Queda un margen mínimo entre la comparación y la sustitución.
+**Exclusión.** Cada trabajo toma también los bloqueos del instalador de Confitura y del `install.sh` de Confiraspa. Así no coinciden dos escrituras de `fstab` ni una actualización reinicia el ejecutor a medias. Los dos están en `/run/lock`, donde cualquier usuario puede crear archivos. `/etc/tmpfiles.d/confitura.conf` los crea al arrancar a nombre de root, para que nadie más pueda ocuparlos. Al arrancar, la revisión de trabajos interrumpidos espera a que quede libre. Una edición manual no usa bloqueos y se detecta comparando el archivo justo antes de sustituirlo. Queda un margen mínimo entre la comparación y la sustitución.
 
 ## Aplicar los montajes
 
@@ -238,7 +242,7 @@ El ejecutor la deja en `/run/confitura-app`, en memoria y legible solo por root.
 - Una instalación que obligue a quitar otros paquetes se cancela.
 - **Interrupciones.** Tras un corte, el ejecutor espera a la unidad si sigue en marcha. Si no, le pide que termine los paquetes a medias con `dpkg --configure -a` y deje Samba detenido. La instalación no continúa sola, porque la contraseña ya no existe.
 - **Unidad propia.** `confitura-app.service` es la única que instala paquetes. APT necesita root, red y escribir en el sistema, así que su aislamiento es mínimo. El ejecutor sigue sin red. La protección es una lista fija de aplicaciones y los repositorios firmados del equipo.
-- **Disco en uso.** Con Samba en marcha no se puede cambiar el disco de Biblioteca. Si se desconecta, Samba se detiene. Vuelve cuando el disco se monta otra vez, también si al arrancar el equipo tarda en aparecer.
+- **Disco en uso.** Con Samba en marcha no se puede cambiar el disco de Biblioteca. Si se desconecta, Samba se detiene. Vuelve cuando el disco se monta otra vez, también si al arrancar el equipo tarda en aparecer. Antes de arrancar se comprueba que `/media/Biblioteca` muestra ese disco y no otra carpeta del equipo, a la que podría llevar un enlace guardado en él.
 
 ## Gestionar Samba
 
@@ -265,7 +269,7 @@ Cada copia es una carpeta con fecha en `/media/Backup/Confitura`, legible solo p
 | Carpetas con fecha en lugar de un espejo | Un borrado o un archivo dañado en la Biblioteca no alcanza las copias anteriores |
 | Descargas queda fuera | Se puede volver a descargar |
 | De las aplicaciones solo se copian `Backups/scheduled` de Prowlarr, Sonarr, Radarr y Lidarr | Son copias que hace la propia aplicación. Copiar una base de datos abierta puede dejarla incoherente |
-| Se conservan 7 copias, de 1 a 60 a elección | Es la retención del [catálogo](../forge/catalog.json) |
+| Se conservan 7 copias, de 1 a 60 a elección, y siempre la primera de cada uno de los últimos siete días | Es la retención del [catálogo](../forge/catalog.json) |
 
 ### Pasos
 
@@ -280,7 +284,8 @@ Cada copia es una carpeta con fecha en `/media/Backup/Confitura`, legible solo p
 - **Diferencias.** Si algo no coincide, se marcan todas las copias que comparten ese archivo. La marca es definitiva y la copia siguiente no enlaza con ellas: copia todo de nuevo. El dañado puede ser el original, así que conviene revisar los dos.
 - **Datos activos.** La unidad no puede escribir en la Biblioteca. La carpeta temporal está en el disco de Copias y se borra al terminar.
 - **Biblioteca vacía.** No se copia, para que un disco equivocado no desplace las copias buenas.
-- **Retención.** Nunca se borran la última copia comprobada ni la última que no coincidía, aunque queden fuera del límite.
+- **Archivos que no se pueden leer.** Si queda alguno sin copiar, la copia no se guarda y el diario de la unidad indica cuál. Las tuberías, los sockets y los dispositivos se omiten.
+- **Retención.** Elegir menos de siete copias no libera antes las de la última semana. Nunca se borran la última copia comprobada ni la última que no coincidía, aunque queden fuera del límite.
 - **Espacio.** Si queda menos de 1 GiB no se copia. Antes se retiran las copias que sobran y, si hace falta, los restos de copias interrumpidas.
 - **Interrupciones.** Tras un corte, el trabajo consta como interrumpido y no se repite solo. La copia siguiente aprovecha lo ya copiado.
 - **Reloj.** Si la fecha retrocede, la copia recibe un nombre posterior a la última para conservar el orden. El panel muestra la fecha real.

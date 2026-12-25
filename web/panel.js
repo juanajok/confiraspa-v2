@@ -416,7 +416,7 @@ const failures = {
   backup_same_disk: 'Copias y Biblioteca están en el mismo volumen. Elige otro disco para Copias.',
   backup_folder: 'La carpeta /media/Backup/Confitura no pertenece a root o es un enlace. Hay que revisarla por SSH.',
   source_empty: 'La Biblioteca está vacía.',
-  backup_full: 'Falta espacio en el disco de Copias. Libera espacio o conserva menos copias.',
+  backup_full: 'Falta espacio en el disco de Copias. Libera espacio o usa un disco mayor. Las copias de los últimos siete días no se retiran aunque conserves menos.',
   copy_partial: 'Algunos archivos no se han podido leer o copiar, y la copia no se ha guardado. El diario de confitura-backup.service indica cuáles.',
   copy_failed: 'La copia no ha terminado. Comprueba que los dos discos están bien conectados.',
   copy_missing: 'Esa copia ya no existe.',

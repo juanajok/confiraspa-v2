@@ -39,6 +39,7 @@ KEEP_MAX = 60
 RECENT = 7 * 24 * 3600
 STAMP_FORMAT = "%Y%m%dT%H%M%SZ"
 FACTS = 64 * 1024
+FUTURE = 20 * 366 * 24 * 3600
 # Una primera copia de varios terabytes puede durar muchas horas.
 TIMEOUT = 24 * 3600
 LATE = 48 * 3600
@@ -67,13 +68,21 @@ def problem(base=Path("/"), device=_device):
     return "backup_same_disk" if library == backup else None
 
 
-def moment(name):
-    """Fecha del nombre de una copia. None si no es posible: el disco puede venir de otro equipo."""
+def moment(name, now=None):
+    """Fecha del nombre de una copia. None si no es verosímil: el disco puede venir de otro equipo."""
     try:
         value = calendar.timegm(time.strptime(name, STAMP_FORMAT)) if STAMP.fullmatch(name) else None
     except ValueError:
         return None
-    return value if value is not None and value < 2 ** 33 else None
+    limit = (time.time() if now is None else now) + FUTURE
+    return value if value is not None and value < limit else None
+
+
+def _remove(path):
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink()
 
 
 def _facts(path):
@@ -98,10 +107,12 @@ def _facts(path):
     return found
 
 
-def listing(folder):
+def listing(folder, now=None):
     """Copias terminadas, de la más reciente a la más antigua."""
     try:
-        names = sorted((n for n in os.listdir(folder) if moment(n) is not None), reverse=True)
+        with os.scandir(folder) as content:
+            names = sorted((entry.name for entry in content if moment(entry.name, now) is not None
+                            and entry.is_dir(follow_symlinks=False)), reverse=True)
     except OSError:
         return []
     found = []
@@ -156,7 +167,7 @@ class Backup:
         free = None
         copies = []
         if reason is None:
-            copies = listing(folder)
+            copies = listing(folder, self.now())
             space = os.statvfs(folder.parent)
             free = space.f_bavail * space.f_frsize
         return {**self.status(), "path": FOLDER, "problem": reason, "free_bytes": free, "copies": copies}
@@ -394,13 +405,13 @@ class Copier:
         partial = sorted(self.folder.glob("parcial-*"), reverse=True)
         # Restos de copias interrumpidas: se conservan los tres últimos, si caben.
         while partial and (len(partial) > 3 or self._free() < self.margin):
-            shutil.rmtree(partial.pop())
+            _remove(partial.pop())
         if self._free() < self.margin:
             raise Failure("backup_full")
         # Lo que ya estaba copiado se enlaza: no se transfiere ni ocupa otra vez. Se copia a una
         # carpeta nueva porque rsync cambiaría los permisos dentro de las copias anteriores.
         bases = list(partial)
-        done = listing(self.folder)
+        done = listing(self.folder, self.now())
         # Si la última no coincidía con los originales, enlazarla repetiría el daño.
         if done and not done[0]["differs"]:
             bases.append(self.folder / done[0]["id"])
@@ -443,7 +454,7 @@ class Copier:
         os.sync()
         try:
             for old in partial:
-                shutil.rmtree(old)
+                _remove(old)
             self._prune(keep)
         except OSError as error:
             # La copia ya está hecha. Se volverá a limpiar en la siguiente.
@@ -452,7 +463,7 @@ class Copier:
 
     def _stamp(self, used):
         """Fecha de la copia, siempre posterior a las que ya hay aunque el reloj haya retrocedido."""
-        known = [value for value in map(moment, used) if value is not None]
+        known = [value for value in (moment(name, self.now()) for name in used) if value is not None]
         return time.strftime(STAMP_FORMAT, time.gmtime(max([int(self.now()), *(value + 1 for value in known)])))
 
     def _prepare(self):
@@ -467,7 +478,7 @@ class Copier:
         os.chmod(self.folder, 0o700)
         for pattern in ("borrar-*", "prueba-*"):
             for old in self.folder.glob(pattern):
-                shutil.rmtree(old)
+                _remove(old)
 
     def _free(self):
         space = os.statvfs(self.folder)
@@ -477,11 +488,12 @@ class Copier:
         # RISK: borra copias. Solo carpetas terminadas con el formato de fecha propio, nunca
         # la última comprobada ni la última dudosa, que puede ser la buena si falla el original. Se renombran
         # antes para que un corte no deje una a medias.
-        copies = listing(self.folder)
+        copies = listing(self.folder, self.now())
         saved = {copy["id"] for copy in copies[:keep]}
+        # Si el reloj retrocedió, el nombre es posterior a la fecha real: vale la guardada.
         # copies va de la más reciente a la más antigua: queda la primera de cada día.
-        saved.update({copy["id"][:8]: copy["id"] for copy in copies
-                      if moment(copy["id"]) > self.now() - RECENT}.values())
+        dates = {copy["id"]: min(copy["finished"] or moment(copy["id"], self.now()), self.now()) for copy in copies}
+        saved.update({int(date // 86400): name for name, date in dates.items() if date > self.now() - RECENT}.values())
         saved.update([copy["id"] for copy in copies if copy["checked"] and not copy["differs"]][:1])
         saved.update([copy["id"] for copy in copies if copy["differs"]][:1])
         for copy in copies:
@@ -532,7 +544,7 @@ class Copier:
         folder = self.folder / copy
         if not folder.is_dir() or folder.is_symlink():
             raise Failure("copy_missing")
-        copies = listing(self.folder)
+        copies = listing(self.folder, self.now())
         data = next(item for item in copies if item["id"] == copy)
         # Otra muestra al azar podría no incluir el archivo dañado: la marca es definitiva.
         if data["differs"]:
@@ -576,7 +588,7 @@ class Copier:
                 data.update(checked=None, differs=int(self.now()))
                 self._describe(data)
         for old in self.folder.glob("parcial-*"):
-            shutil.rmtree(old)
+            _remove(old)
 
     @staticmethod
     def _compare(copied, restored, original):
@@ -605,7 +617,8 @@ ERRORS = {
     "backup_same_disk": "Copias y Biblioteca están en el mismo volumen.",
     "backup_folder": f"{FOLDER} no es una carpeta de root.",
     "source_empty": "La Biblioteca está vacía.",
-    "backup_full": "Falta espacio en el disco de Copias. Libera espacio o conserva menos copias.",
+    "backup_full": "Falta espacio en el disco de Copias. Libera espacio o usa un disco mayor. "
+                   "Las copias de los últimos siete días no se retiran aunque conserves menos.",
     "copy_failed": "La copia no ha terminado. Revisa sudo journalctl -u confitura-backup.service -n 50",
     "copy_partial": "Algunos archivos no se han podido leer o copiar, y la copia no se ha guardado. "
                     "Cuáles: sudo journalctl -u confitura-backup.service -n 50",

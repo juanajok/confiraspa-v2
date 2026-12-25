@@ -1,6 +1,7 @@
 """Prueba HTTPS sobre loopback, sin root ni estado de producción."""
 import asyncio
 import hashlib
+import io
 import os
 import secrets
 import socket
@@ -12,7 +13,7 @@ import threading
 import time
 import unittest
 import uuid
-from contextlib import closing
+from contextlib import closing, redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
@@ -221,17 +222,40 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         await self.start()
         self.assertEqual((await self.post("login", password=self.password)).status, 200)
         await self.runner.cleanup()
-        db.write_bytes(b"no es una base de datos" * 100)
-        self.pair["reset"] = "dos"
-        await self.start()
-        self.assertTrue((await (await self.get("/api/v1/auth/session")).json())["setup"])
+
+        def folder():
+            db.unlink()
+            db.mkdir()
+            (db / "x").touch()
+            db.chmod(0)
+
+        def nested():
+            with closing(sqlite3.connect(db)) as conn, conn:
+                conn.execute("UPDATE wizard SET data = ?", ("[" * 100000,))
+
+        def endless():
+            with closing(sqlite3.connect(db)) as conn, conn:
+                conn.execute("DROP TABLE wizard")
+                conn.execute("CREATE VIEW wizard AS WITH RECURSIVE n(data) AS (SELECT 1 UNION ALL SELECT data + 1 FROM n)"
+                             " SELECT data FROM n WHERE data < 0")
+
+        for number, damage in enumerate((lambda: db.write_bytes(b"no es una base de datos" * 100), folder, nested, endless,
+                                         lambda: os.mkfifo(self.state / "admin.sqlite-wal"))):
+            damage()
+            self.pair["reset"] = f"dos-{number}"
+            with redirect_stderr(io.StringIO()):
+                await self.start()
+            self.assertTrue((await (await self.get("/api/v1/auth/session")).json())["setup"])
+            await self.runner.cleanup()
+            for path in self.state.glob("descartado-*"):
+                path.chmod(0o700)
 
     async def test_connections(self):
         """Conexiones que no piden nada: ni agotan el panel ni se quedan abiertas."""
         assets = Path(__file__).resolve().parents[1] / "web"
-        with patch.object(server, "REQUEST_SECONDS", 2):
+        with patch.object(server, "REQUEST_SECONDS", 2), patch.object(server, "CONNECTIONS", 40):
             port = Listener(0, "127.0.0.1")
-            app = create_app(self.state, assets, self.pair, self.state / "executor.sock", [port.track])
+            app = create_app(self.state, assets, self.pair, self.state / "executor.sock", port)
             serving = asyncio.create_task(server.serve(app, port, self.tls))
             await asyncio.sleep(0.2)
             address = port.getsockname()
@@ -257,6 +281,25 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(b"408", answers[2].split(b"\r\n")[0])
                 for reader, _ in idle[:server.PEER_CONNECTIONS]:
                     self.assertEqual(await asyncio.wait_for(reader.read(), 8), b"")
+                # Un cliente que encadena peticiones sin leer las respuestas.
+                reader, writer = await asyncio.open_connection(*address, ssl=self.client_tls)
+                partial.append((reader, writer))
+                writer.write(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n" * 100000)
+                try:
+                    received = await asyncio.wait_for(reader.read(), 8)
+                except ConnectionError:
+                    received = b""
+                self.assertLessEqual(received.count(b"HTTP/1.1 200"), 1)
+                # Varias direcciones llenan el cupo de desconocidos: el último desplaza al que más espera.
+                for peer in ("127.0.0.3", "127.0.0.4", "127.0.0.5"):
+                    for _ in range(20):
+                        idle.append(await asyncio.open_connection(*address, local_addr=(peer, 0)))
+                await asyncio.sleep(0.2)
+                self.assertLessEqual(sum(ip != "127.0.0.1" for ip, _ in port.connections), 40)
+                for source in ("127.0.0.1", "127.0.0.9"):
+                    async with ClientSession(connector=TCPConnector(local_addr=(source, 0))) as client:
+                        async with client.get(url + "/", ssl=self.client_tls) as answer:
+                            self.assertEqual(answer.status, 200)
                 # Un cuerpo comprimido no se expande.
                 async with self.client.post(url + "/api/v1/auth/login", data=b"{}", ssl=self.client_tls, headers={
                         "Origin": url, "X-Confitura": "1", "Content-Type": "application/json",

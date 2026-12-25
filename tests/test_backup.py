@@ -150,8 +150,10 @@ class BackupTest(unittest.TestCase):
     def test_foreign_disk(self):
         """Un disco de Copias preparado no cuelga la consulta ni impide copiar."""
         good = self.run_copy()
-        for name in ("99999999T999999Z", "99991231T235959Z", "20260101T000000Z"):
+        for name in ("99999999T999999Z", "99991231T235959Z", "22420316T125631Z", "20260101T000000Z"):
             (self.folder / name).mkdir()
+        for name in ("20260102T000000Z", "borrar-x", "parcial-x"):
+            os.symlink("/etc", self.folder / name)
         os.mkfifo(self.folder / "20260101T000000Z/copia.json")
         (self.folder / good / "copia.json").write_text(json.dumps(
             {"finished": "\x1b[2J", "files": -1, "bytes": True, "checked": {"at": "x", "files": 1}, "differs": 2 ** 80}))
@@ -164,6 +166,16 @@ class BackupTest(unittest.TestCase):
                                if not (self.folder / name / "copia.tmp").is_symlink()]
         self.assertGreater(self.run_copy(), good)
         self.assertEqual(victim.read_text(), "x")
+
+    def test_recent_copies_after_clock_jump(self):
+        """Una copia con fecha adelantada no quita el mínimo de siete días a las siguientes."""
+        self.backup.configure({"enabled": False, "keep": 1}, self.steps.append, "ajustes")
+        self.now += 400 * 86400
+        self.run_copy()
+        self.now -= 401 * 86400
+        for _ in range(6):
+            self.run_copy()
+        self.assertGreaterEqual(len(self.ids()), 6)
 
     def test_unreadable_and_special_files(self):
         os.mkfifo(self.library / "tuberia")

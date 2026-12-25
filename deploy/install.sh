@@ -134,6 +134,7 @@ if (( ! update )); then
         "${config%/*}"/.confitura.confitura /var/lib/confitura/.admin.sqlite*.confitura \
         /var/lib/confitura-executor/.jobs.sqlite*.confitura
 fi
+(cd "$dest" && python3 -BsE -c 'from confitura.apps import refresh; refresh()')
 systemctl daemon-reload
 systemctl enable confitura.service confitura-executor.service confitura-executor.socket
 # systemd no reinicia un socket mientras su servicio lo usa. El bloqueo garantiza

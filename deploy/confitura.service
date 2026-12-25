@@ -15,7 +15,7 @@ ExecStart=/usr/bin/python3 -BsE -m confitura.server
 Restart=on-failure
 UMask=0077
 # SECURITY: acotan lo que puede gastar un equipo de la red. scrypt necesita 128 MiB. Raspberry Pi OS
-# puede arrancar sin el control de memoria: entonces solo vale el límite de conexiones del panel.
+# puede arrancar sin el control de memoria: entonces valen los límites de server.py.
 MemoryMax=512M
 TasksMax=64
 LogRateLimitIntervalSec=30s

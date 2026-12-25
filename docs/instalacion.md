@@ -57,6 +57,8 @@ sudo confitura restablecer
 
 Pide confirmación, quita la cuenta del panel, cierra las sesiones abiertas y muestra un código nuevo, válido 15 minutos. Con él se crea otra contraseña en el navegador. No cambia archivos, discos, montajes ni el historial de trabajos. Si hay un trabajo o una instalación en curso, no hace nada. Se puede repetir.
 
+El panel admite 8 contraseñas incorrectas por minuto desde cada dirección y 24 en total desde direcciones que no hayan entrado antes. Las anota en su diario, sin la contraseña: `sudo journalctl -u confitura.service`.
+
 Quien tenga `sudo` en la Raspberry puede usar esta orden. No hay recuperación desde el navegador para que nadie pueda pedirla desde la red.
 
 ## Asignar los discos
