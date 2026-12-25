@@ -11,7 +11,7 @@ profile=${1:-pi3-1}
 umask 077
 exec 8>base.lock
 flock -n -s 8 || { echo 'Se está preparando la imagen.' >&2; exit 1; }
-for file in deploy/{install.sh,confitura,confitura.service,confitura-executor.service,confitura-executor.socket,confitura-format.service,confitura-app.service,confitura-backup.service,confitura-backup-daily.service,confitura-backup-daily.timer} src/confitura/{__init__,__main__,account,apps,backup,catalog,client,executor,formatting,jobs,mounts,server,storage,system,apply}.py web/{panel.html,panel.css,panel.js,horizonte.css} forge/catalog.json; do
+for file in deploy/{install.sh,confitura,confitura.service,confitura-executor.service,confitura-executor.socket,confitura-format.service,confitura-app.service,confitura-backup.service,confitura-backup-daily.service,confitura-backup-daily.timer} src/confitura/{__init__,__main__,account,apps,backup,catalog,client,executor,formatting,jobs,mounts,server,settings,storage,system,wizard,apply}.py web/{panel.html,panel.css,panel.js,horizonte.css} forge/catalog.json; do
     if ! cmp -s "$repo/$file" "payload/$file"; then
         echo "La imagen no contiene la versión actual de $file. Ejecuta bash lab/build.sh." >&2
         exit 1
@@ -73,7 +73,7 @@ for phase in install reboot; do
         fi
     fi
     log="$dir/$phase.log"
-    timeout 3000 nice -n 10 qemu-system-aarch64 "${args[@]}" -accel tcg,thread=single -display none -nic none -monitor none -serial stdio -no-reboot \
+    timeout 5400 nice -n 10 qemu-system-aarch64 "${args[@]}" -accel tcg,thread=single -display none -nic none -monitor none -serial stdio -no-reboot \
         -drive "file=$dir/disk,if=$drive,format=qcow2" -append "$cmd" >"$log" 2>&1
     grep 'LAB_' "$log"
     if grep -q LAB_FAIL "$log"; then exit 1; fi

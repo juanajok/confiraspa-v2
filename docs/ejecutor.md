@@ -1,6 +1,6 @@
 # Diseño del ejecutor
 
-Diseño para [#36](https://github.com/juanajok/confiraspa-v2/issues/36) y para la segunda parte de [#34](https://github.com/juanajok/confiraspa-v2/issues/34). **Las cuatro entregas están implementadas**: el ejecutor, la aplicación de montajes, el volumen compartido y el formateo. Después se añadió la [instalación de Samba](#instalar-samba), primera parte de [#37](https://github.com/juanajok/confiraspa-v2/issues/37). Amplía el paso «Aplicación» de la [arquitectura](arquitectura.md) y sustituye al [spike](../spike/README.md) como referencia.
+Diseño para [#36](https://github.com/juanajok/confiraspa-v2/issues/36) y para la segunda parte de [#34](https://github.com/juanajok/confiraspa-v2/issues/34). **Las cuatro entregas están implementadas**: el ejecutor, la aplicación de montajes, el volumen compartido y el formateo. Después se añadió la [instalación de Samba](#instalar-samba), primera parte de [#37](https://github.com/juanajok/confiraspa-v2/issues/37), su [gestión](#gestionar-samba) y los [ajustes del equipo](#ajustes-del-equipo). Amplía el paso «Aplicación» de la [arquitectura](arquitectura.md) y sustituye al [spike](../spike/README.md) como referencia.
 
 ## Decisiones tomadas
 
@@ -12,7 +12,7 @@ Diseño para [#36](https://github.com/juanajok/confiraspa-v2/issues/36) y para l
 
 ## Alcance
 
-Hay cuatro operaciones que modifican el equipo. La primera es aplicar los montajes que muestra la [vista previa](arquitectura.md#vista-previa-de-montajes), también con un volumen compartido. El [formateo](#formatear) es la segunda e [instalar Samba](#instalar-samba), la tercera. La cuarta es [gestionar lo instalado](#gestionar-samba).
+Hay cinco operaciones que modifican el equipo. La primera es aplicar los montajes que muestra la [vista previa](arquitectura.md#vista-previa-de-montajes), también con un volumen compartido. El [formateo](#formatear) es la segunda e [instalar Samba](#instalar-samba), la tercera. La cuarta es [gestionar lo instalado](#gestionar-samba) y la quinta, [cambiar los ajustes del equipo](#ajustes-del-equipo).
 
 Quedan fuera la ejecución de scripts de Confiraspa, los comandos libres y la edición de `.env`.
 
@@ -287,6 +287,18 @@ Cada copia es una carpeta con fecha en `/media/Backup/Confitura`, legible solo p
 - **Unidad propia.** `confitura-backup.service` puede leer cualquier archivo, pero solo escribe en el disco de Copias y en el estado del ejecutor. No tiene red ni acceso directo a los discos.
 
 Una copia en casa no protege de un robo o un incendio. Las copias en la nube siguen pendientes.
+
+## Ajustes del equipo
+
+`system.settings` recibe `{"hostname": "servidor", "timezone": "Europe/Madrid"}`. El nombre admite de 1 a 63 letras sin tilde, números y guiones, sin empezar ni acabar en guion y no solo números. La zona debe figurar en `zone.tab` o ser la actual.
+
+1. Cambia la zona con `timedatectl`.
+2. Sustituye en `/etc/hosts` la línea `127.0.1.1`, donde Debian guarda el nombre. El resto no se toca. Antes guarda una copia en `/var/lib/confitura-executor/settings`.
+3. Cambia el nombre con `hostnamectl`, comprueba el resultado y reinicia Avahi, si está en marcha, para anunciar el nombre nuevo.
+
+- **Si algo falla** se recuperan los valores anteriores. **Un corte** se resuelve al arrancar repitiendo el cambio, que no tiene efectos añadidos.
+- El ejecutor no gana permisos: systemd hace el cambio y `/etc` ya era accesible para sustituir `fstab`.
+- **cloud-init.** Si la tarjeta se preparó con `manage_etc_hosts: true`, cloud-init puede volver a escribir `/etc/hosts` con el nombre antiguo al reiniciar. El nombre del equipo no cambia, pero `sudo` puede avisar de que no lo resuelve. No se ha probado en una placa.
 
 ## Pruebas
 

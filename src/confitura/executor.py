@@ -20,6 +20,7 @@ from .apps import Install, Manage, in_use
 from .backup import Backup
 from .formatting import Format
 from .jobs import Failure, Jobs
+from .settings import Settings
 
 LIMIT = 16 * 1024
 TIMEOUT = 5
@@ -248,7 +249,7 @@ def main(operations=None):
         queries = backup.queries()
         operations = {"storage.apply": Storage(state, in_use=in_use).operation(),
                       "storage.format": Format(state).operation(), "app.install": Install(state).operation(),
-                      "app.manage": Manage(state).operation(), **backup.operations()}
+                      "app.manage": Manage(state).operation(), "system.settings": Settings(state).operation(), **backup.operations()}
     executor = Executor(state, peers, operations, queries=queries)
     executor.recover()
     executor.serve(socket.socket(fileno=3))

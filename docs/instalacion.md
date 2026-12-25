@@ -29,6 +29,24 @@ El script no ejecuta las etapas de Confiraspa ni modifica el cortafuegos.
 3. Introduce el código temporal, con o sin guiones, y elige una contraseña de 12 a 256 caracteres. Se rechazan las evidentes, como repeticiones, secuencias o «contraseña» con un número. Escríbela dos veces; «Mostrar contraseña» permite revisarla. Si el código caduca antes del alta, [pide otro](#recuperar-el-acceso). Cada código invalida el anterior. Repetir el instalador no sustituye la cuenta existente.
 4. Comprueba el nombre del equipo, el tiempo encendido, la memoria y el disco. Espera una segunda lectura para ver el tráfico y revisa las [franjas del sol](arquitectura.md#el-sol-de-horizonte). Prueba «Salir» y vuelve a entrar. Las sesiones duran hasta 12 horas y se pierden al reiniciar el servicio.
 
+## Primeros pasos
+
+Al crear la cuenta se abre un asistente con cuatro pasos. Todos son opcionales: con «Saltar el asistente» te quedas solo con Confitura.
+
+1. **Ajustes.** Nombre del equipo y zona horaria. Propone la zona de tu navegador. «Continuar» los guarda.
+2. **Discos.** [Formatear](#formatear-un-disco) y [asignar](#asignar-los-discos). Cada cambio se confirma en este paso.
+3. **Aplicaciones.** Elige un perfil o marca lo que quieras. No se instala nada todavía.
+4. **Revisión.** Muestra cómo ha quedado todo y permite [instalar Samba](#instalar-samba). El resto de aplicaciones aún no se instala desde Confitura.
+
+Si cierras la página, falla algo o se apaga la Raspberry, el asistente sigue por el mismo paso cuando vuelvas a entrar. Al terminar se puede abrir otra vez con «Abrir el asistente». Recorrerlo de nuevo no repite lo que ya está hecho.
+
+Los ajustes también se cambian después, en «Ajustes del equipo» o por SSH
+
+```bash
+sudo confitura ajustes
+sudo confitura ajustes --nombre servidor --zona Europe/Madrid
+```
+
 ## Recuperar el acceso
 
 Si has olvidado la contraseña o el código ha caducado, entra por SSH y ejecuta
@@ -125,7 +143,7 @@ No modifiques archivos dentro de una copia: pueden estar enlazados con las demá
 
 ## Elegir aplicaciones
 
-La selección es una vista previa y no se guarda. Por ahora Confitura solo instala [Samba](#instalar-samba).
+La selección es una vista previa. Solo se guarda la que haces en el [asistente](#primeros-pasos). Por ahora Confitura solo instala [Samba](#instalar-samba).
 
 1. En «Aplicaciones», pulsa «Ver aplicaciones» y elige un perfil. Puedes ajustarlo o dejarlo vacío.
 2. Pulsa «Ver qué hace falta». Verás qué se instalaría, qué se añade porque otra aplicación lo necesita, qué discos faltan por asignar y qué datos se conservan al desinstalar.

@@ -10,7 +10,7 @@ import sys
 import time
 import uuid
 
-from . import account, apps, backup, catalog, formatting
+from . import account, apps, backup, catalog, formatting, settings
 from .apply import ERRORS, RECOVERY
 from .client import call
 from .mounts import NAMES, ROLES, SHARED, annotate, assigned, plan
@@ -295,6 +295,23 @@ def mounts(options):
     return finish(answer, "Cambios aplicados.", {})
 
 
+def change_settings(options):
+    call("job.list")  # Comprueba el permiso antes de preguntar nada.
+    current = settings.current()
+    wanted = {"hostname": options.nombre or current["hostname"], "timezone": options.zona or current["timezone"]}
+    if not options.nombre and not options.zona:  # Repetir el valor actual sirve para completar un cambio.
+        print("Nombre:", current["hostname"] or "sin datos")
+        print("Zona horaria:", current["timezone"] or "sin datos")
+        return 0
+    if not settings.valid_name(wanted["hostname"]):
+        return warn("El nombre debe tener de 1 a 63 letras sin tilde, números o guiones, y no solo números.")
+    if wanted["timezone"] not in settings.describe()["zones"]:
+        return warn("Zona horaria desconocida. Un ejemplo es Europe/Madrid.")
+    answer = call("system.settings", wanted, str(uuid.uuid4()))
+    return finish(answer, f"El equipo se llama {wanted['hostname']} y usa la hora de {wanted['timezone']}.",
+                  settings.ERRORS, {**RECOVERY, **settings.RECOVERY})
+
+
 def restore_access():
     if os.geteuid():
         raise PermissionError
@@ -337,6 +354,10 @@ def main(arguments=None):
     command = commands.add_parser("formatear", help="borra un disco sin contenido reconocible y lo prepara",
                                   description="Sin disco muestra cuáles se pueden formatear.")
     command.add_argument("disco", nargs="?", metavar="IDENTIFICADOR", help="por ejemplo serial:1234")
+    command = commands.add_parser("ajustes", help="muestra o cambia el nombre del equipo y la zona horaria",
+                                  description="Sin opciones muestra los ajustes actuales.")
+    command.add_argument("--nombre", help="por ejemplo servidor")
+    command.add_argument("--zona", help="por ejemplo Europe/Madrid")
     commands.add_parser("restablecer", help="crea un código nuevo si has olvidado la contraseña o ha caducado",
                         description="Quita la contraseña del panel y da un código para crear otra. No borra datos.")
     command = commands.add_parser("aplicaciones", help="muestra el catálogo o qué haría falta para instalar",
@@ -369,6 +390,7 @@ def main(arguments=None):
     try:
         return {"trabajos": lambda options: show_jobs(), "montajes": mounts,
                 "formatear": format_disk, "aplicaciones": applications, "instalar": install,
+                "ajustes": change_settings,
                 **dict.fromkeys(MANAGE, manage), "copias": copies,
                 "restablecer": lambda options: restore_access()}[options.command](options)
     except PermissionError:

@@ -25,7 +25,7 @@
     <div class="wrap escena-in">
       <div>
         <p id="parte">Horizonte · Panel local</p>
-        <h1 id="titulo">Conectando…</h1>
+        <h1 id="titulo" tabindex="-1">Conectando…</h1>
         <p class="lead" id="detalle"></p>
         <ol id="diagnostico" aria-label="Franjas del sol de arriba abajo" hidden>
           <li><b>Sistema</b> <span id="salud"></span></li>
@@ -58,7 +58,7 @@
           </details>
         </form>
         <p id="aviso" role="alert"></p>
-        <div class="acciones" id="acciones" hidden><button class="btn" id="actualizar">Actualizar</button></div>
+        <div class="acciones" id="acciones" hidden><button class="btn" id="actualizar">Actualizar</button> <button class="btn sec" id="abrirAsistente">Abrir el asistente</button></div>
       </div>
       <div class="astro" aria-hidden="true"><i id="b1"></i><i id="b2"></i><i id="b3"></i><i id="b4"></i></div>
     </div>
@@ -68,6 +68,12 @@
     </svg>
   </div>
   <section class="wrap" id="estado" aria-label="Estado del servidor" hidden>
+    <section id="guia" hidden>
+      <h2 id="guiaTitulo" tabindex="-1"></h2>
+      <p id="guiaDetalle"></p>
+      <ol class="pasos" id="pasos" aria-label="Pasos del asistente"></ol>
+    </section>
+    <div id="lecturas">
     <div class="cifras">
       <div class="cifra"><b id="tiempo"></b><span>Tiempo encendido</span></div>
       <div class="cifra"><b id="cpu"></b><span>Procesador en uso</span><em id="frecuencia"></em></div>
@@ -120,7 +126,22 @@
         <p>La swap total incluye la parte de ZRAM que se usa como intercambio.</p>
       </section>
     </div>
-    <section class="almacen">
+    </div>
+    <section class="almacen" id="ajustes">
+      <h2>Ajustes del equipo</h2>
+      <p>El nombre con el que se ve la Raspberry en tu red y la hora que usa.</p>
+      <button class="btn sec" id="consultarAjustes">Ver ajustes</button>
+      <form id="datosAjustes" hidden>
+        <div class="campos">
+          <div class="campo"><label for="nombre">Nombre del equipo</label><input id="nombre" maxlength="63" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="nombreAyuda" required><span class="ayuda" id="nombreAyuda">Letras sin tilde, números y guiones. Por ejemplo, servidor.</span></div>
+          <div class="campo"><label for="zona">Zona horaria</label><select id="zona" aria-describedby="zonaAyuda"></select><span class="ayuda" id="zonaAyuda"></span></div>
+        </div>
+        <button class="btn sec" id="guardarAjustes">Guardar ajustes</button>
+      </form>
+      <p role="status" id="trabajoAjustes"></p>
+      <p id="avisoAjustes" role="alert"></p>
+    </section>
+    <section class="almacen" id="almacen">
       <h2>Almacenamiento</h2>
       <p>Consultar los discos no modifica nada. SMART indica si hay datos disponibles sobre el disco.</p>
       <button class="btn sec" id="consultarDiscos">Consultar discos</button>
@@ -154,7 +175,7 @@
       </form>
       <p id="avisoDiscos" role="alert"></p>
     </section>
-    <section class="almacen">
+    <section class="almacen" id="seccionCopias">
       <h2>Copias</h2>
       <p>Guarda copias con fecha de la Biblioteca en el disco de Copias. Lo que no cambia no vuelve a ocupar espacio. Después de cada copia se restaura una muestra y se compara con tus archivos.</p>
       <button class="btn sec" id="consultarCopias">Consultar copias</button>
@@ -177,8 +198,13 @@
       <p role="status" id="trabajoCopias"></p>
       <p id="avisoCopias" role="alert"></p>
     </section>
-    <section class="almacen">
+    <section class="almacen" id="repaso" hidden>
+      <h2>Así queda tu servidor</h2>
+      <div class="fichas"><dl id="repasoDatos"></dl></div>
+    </section>
+    <section class="almacen" id="aplicaciones">
       <h2>Aplicaciones</h2>
+      <div id="eleccion">
       <p>Elige qué quieres tener en el servidor y comprueba qué haría falta. Por ahora Confitura solo instala Samba, las carpetas compartidas.</p>
       <button class="btn sec" id="consultarCatalogo">Ver aplicaciones</button>
       <form id="catalogo" hidden>
@@ -186,6 +212,7 @@
         <fieldset><legend>Ajusta la selección</legend><div id="listaApps"></div></fieldset>
         <button class="btn sec" id="revisarApps">Ver qué hace falta</button>
       </form>
+      </div>
       <p role="status" id="resumenApps"></p>
       <div id="planApps" class="fichas" hidden></div>
       <form id="instalacion" hidden>
@@ -208,7 +235,13 @@
       <p role="status" id="trabajoApps"></p>
       <p id="avisoApps" role="alert"></p>
     </section>
-    <details>
+    <div id="guiaPie" hidden>
+      <p id="avisoGuia" role="alert"></p>
+      <button class="btn sec" id="anterior">Atrás</button>
+      <button class="btn pri" id="siguiente"></button>
+      <button class="btn sec" id="saltar">Saltar el asistente</button>
+    </div>
+    <details id="historialCaja">
       <summary>Historial de esta pestaña · últimas 60 lecturas</summary>
       <table><thead><tr><th>Hora</th><th>CPU</th><th>RAM</th><th>Temp.</th><th>Avisos</th></tr></thead>
         <tbody id="historial"></tbody>
