@@ -11,7 +11,7 @@ profile=${1:-pi3-1}
 umask 077
 exec 8>base.lock
 flock -n -s 8 || { echo 'Se está preparando la imagen.' >&2; exit 1; }
-for file in deploy/{install.sh,confitura,confitura.service,confitura-executor.service,confitura-executor.socket,confitura-format.service} src/confitura/{__init__,__main__,account,catalog,client,executor,formatting,jobs,mounts,server,storage,system,apply}.py web/{panel.html,panel.css,panel.js,horizonte.css} forge/catalog.json; do
+for file in deploy/{install.sh,confitura,confitura.service,confitura-executor.service,confitura-executor.socket,confitura-format.service,confitura-app.service} src/confitura/{__init__,__main__,account,apps,catalog,client,executor,formatting,jobs,mounts,server,storage,system,apply}.py web/{panel.html,panel.css,panel.js,horizonte.css} forge/catalog.json; do
     if ! cmp -s "$repo/$file" "payload/$file"; then
         echo "La imagen no contiene la versión actual de $file. Ejecuta bash lab/build.sh." >&2
         exit 1
@@ -67,10 +67,13 @@ for phase in install reboot; do
     if [[ $phase == reboot ]]; then
         cmd+=" systemd.wants=confitura.service systemd.wants=confitura-executor.service"
         # systemd necesita los UUID al arrancar para montar el disco de datos.
-        if [[ $machine == virt ]]; then cmd=${cmd/ systemd.mask=systemd-udev-trigger.service/}; fi
+        if [[ $machine == virt ]]; then
+            cmd=${cmd/ systemd.mask=systemd-udev-trigger.service/}
+            cmd+=" systemd.wants=smbd.service"
+        fi
     fi
     log="$dir/$phase.log"
-    timeout 1200 nice -n 10 qemu-system-aarch64 "${args[@]}" -accel tcg,thread=single -display none -nic none -monitor none -serial stdio -no-reboot \
+    timeout 3000 nice -n 10 qemu-system-aarch64 "${args[@]}" -accel tcg,thread=single -display none -nic none -monitor none -serial stdio -no-reboot \
         -drive "file=$dir/disk,if=$drive,format=qcow2" -append "$cmd" >"$log" 2>&1
     grep 'LAB_' "$log"
     if grep -q LAB_FAIL "$log"; then exit 1; fi

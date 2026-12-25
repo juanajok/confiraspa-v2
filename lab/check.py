@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, "/opt/confitura")
 from confitura.client import call as execute  # noqa: E402
+from samba import Samba  # noqa: E402
 
 stage = sys.argv[1]
 origin = "https://127.0.0.1:8443"
@@ -128,8 +129,8 @@ def request_change(roles):
 
 
 def follow(job, step=None):
-    """Espera al final del trabajo o a que llegue a un paso."""
-    for _ in range(600):
+    """Espera al final del trabajo o a que llegue a un paso. Instalar Samba emulado tarda minutos."""
+    for _ in range(4000):
         try:
             current = json.loads(call("/api/v1/jobs/" + job))["job"]
         except AssertionError:  # 503 mientras systemd reinicia el ejecutor.
@@ -378,6 +379,7 @@ def check_after_cut(roles):
             break
         time.sleep(1)
     assert_protected(SHARED, LIBRARY, DOWNLOADS)
+    assert not Samba.active()
     data = json.loads(call("/api/v1/storage"))
     assert data["assigned"]["library"]["disk"] is None, data
     print("LAB_APPLY missing disk protected")
@@ -410,6 +412,8 @@ call("/api/v1/storage/apply", {"roles": {}}, 401)
 call("/api/v1/storage/format", {"disk": "x"}, 401)
 call("/api/v1/catalog", expected=401)
 call("/api/v1/catalog/plan", {"apps": [], "backup": False}, 401)
+call("/api/v1/apps/plan", {"app": "samba"}, 401)
+call("/api/v1/apps/install", {"app": "samba"}, 401)
 if stage != "repeat":
     # El arranque de ensayo omite el disparo inicial de udev, que publica los UUID.
     subprocess.run(["udevadm", "trigger", "--subsystem-match=block", "--action=add"], check=True)
@@ -461,9 +465,13 @@ if extra:
         check_shared(single, choice)
         check_format(choice)
     elif stage == "cut":
+        subprocess.run(["systemctl", "stop", "smbd.service"], check=True)  # Sigue habilitado.
         cut_power(choice)
     elif stage == "reboot":
+        samba = Samba(call, follow, outcome, request_change)
+        samba.boot()
         check_after_cut(choice)
+        samba.reconnected()
     # La asignación y el montaje sobreviven a la reinstalación y al corte.
     assigned = json.loads(call("/api/v1/storage"))["assigned"]
     assert assigned == choice and os.path.ismount(LIBRARY), assigned
@@ -471,15 +479,19 @@ if extra:
 else:
     print("LAB_APPLY skipped (no data disk)")
 offer = json.loads(call("/api/v1/catalog"))
-assert offer["apps"] and not any(app["installed"] for app in offer["apps"]), offer
+assert [app["id"] for app in offer["apps"] if app["installed"]] == (["samba"] if extra and stage != "setup" else []), offer
 empty = json.loads(call("/api/v1/catalog/plan", {"apps": [], "backup": False}))
-assert empty == {"apps": [], "roles": [], "kept": [], "backup": None}, empty
+assert empty == {"apps": [], "roles": [], "kept": ["Samba"] if extra and stage != "setup" else [], "backup": None}, empty
 needed = json.loads(call("/api/v1/catalog/plan", {"apps": ["sonarr"], "backup": False}))
 assert [app["id"] for app in needed["apps"]] == ["transmission", "sonarr"], needed
 expected = "ready" if extra else "missing"
 assert [role["state"] for role in needed["roles"]] == [expected] * 2, needed
 assert "Transmission" in subprocess.check_output(["/usr/local/bin/confitura", "aplicaciones", "sonarr"], text=True)
 print("LAB_CATALOG", len(offer["apps"]), "apps")
+if extra and stage == "setup":
+    Samba(call, follow, outcome, request_change).setup()
+elif extra and stage == "repeat":
+    Samba(call, follow, outcome, request_change).works()
 assert data["memory"]["total_bytes"] > 0 and data["root_disk"]["total_bytes"] > 0
 assert data["uptime_seconds"] >= 0
 assert data["model"].startswith("Raspberry Pi")

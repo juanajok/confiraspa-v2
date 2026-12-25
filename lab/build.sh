@@ -13,11 +13,17 @@ export LD_LIBRARY_PATH="$PWD/tools/usr/lib/x86_64-linux-gnu"
 export PATH="$PWD/tools/usr/bin:$PATH"
 mkdir -p payload/{web,src/confitura,deploy,debs,forge}
 cp "$repo"/web/{panel.html,panel.js,panel.css,horizonte.css} payload/web/
-cp "$repo"/src/confitura/{__init__,__main__,account,catalog,client,executor,formatting,jobs,mounts,server,storage,system,apply}.py payload/src/confitura/
-cp "$repo"/deploy/{install.sh,confitura,confitura.service,confitura-executor.service,confitura-executor.socket,confitura-format.service} payload/deploy/
+cp "$repo"/src/confitura/{__init__,__main__,account,apps,catalog,client,executor,formatting,jobs,mounts,server,storage,system,apply}.py payload/src/confitura/
+cp "$repo"/deploy/{install.sh,confitura,confitura.service,confitura-executor.service,confitura-executor.socket,confitura-format.service,confitura-app.service} payload/deploy/
 cp "$repo"/forge/catalog.json payload/forge/
-cp "$repo"/lab/{check.py,guest.sh,probe.py,slow.py} payload/
-cp debs/python3*.deb payload/debs/
+cp "$repo"/lab/{check.py,samba.py,guest.sh,probe.py,slow.py} payload/
+for package in debs/*.deb; do
+    if [[ $package == */linux-image* ]]; then continue; fi
+    name=${package##*/}
+    # apt descodifica %3a en las rutas file: y no encontraría el archivo.
+    cp "$package" "payload/debs/${name/\%3a/.}"
+done
+ls payload/debs/samba_*.deb >/dev/null || { echo 'Faltan paquetes. Ejecuta bash lab/packages.sh.' >&2; exit 1; }
 chmod 644 payload/debs/*.deb
 date +%s >payload/epoch
 (cd payload/debs && dpkg-scanpackages . /dev/null >Packages && chmod 644 Packages)
@@ -26,6 +32,12 @@ echo 'proc /proc proc defaults 0 0' >fstab
 chmod 644 fstab # Como en Raspberry Pi OS. El panel lo lee sin root.
 : >empty-id
 dd if="$image" of=root bs=1M skip=520 status=none
+# En una Raspberry la partición se amplía en el primer arranque. Aquí se hace antes.
+truncate -s 3500M root
+code=0
+/usr/sbin/e2fsck -fp root >/dev/null || code=$?
+if (( code > 1 )); then exit "$code"; fi
+/usr/sbin/resize2fs root 2>/dev/null >/dev/null
 {
     echo 'rm /usr/lib/systemd/system.conf.d/40-rpi-enable-watchdog.conf'
     echo 'rm /usr/lib/systemd/system-generators/rpi-swap-generator'
@@ -48,6 +60,7 @@ if grep -v '^debugfs ' debug.err; then exit 1; fi
 dd if="$image" of=card.new bs=1M count=520 status=none
 dd if=root of=card.new bs=1M seek=520 conv=notrunc,sparse status=none
 truncate -s 4G card.new
+echo ', +' | /usr/sbin/sfdisk --quiet --no-reread --no-tell-kernel -N 2 card.new
 mv card.new base.img
 : >root
 for dt in bcm2710-rpi-3-b bcm2711-rpi-4-b; do

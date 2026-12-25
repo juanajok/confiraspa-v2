@@ -426,7 +426,7 @@ class ApplyTests(unittest.TestCase):
             output, errors = io.StringIO(), io.StringIO()
             with patch.multiple(terminal, call=call, inventory=m.inventory,
                                 assigned=lambda disks: assigned(disks, m.fstab),
-                                plan=lambda roles, disks: plan(roles, disks, m.fstab, m.base)), \
+                                plan=lambda roles, disks, busy: plan(roles, disks, m.fstab, m.base, busy)), \
                     patch("builtins.input", return_value=reply), \
                     redirect_stdout(output), redirect_stderr(errors):
                 code = terminal.main(["montajes", *arguments])

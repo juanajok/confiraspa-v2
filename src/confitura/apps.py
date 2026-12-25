@@ -1,0 +1,528 @@
+"""Instala aplicaciones del catálogo. Por ahora, solo Samba.
+
+Diseño en docs/ejecutor.md. El ejecutor valida la petición y la entrega a
+confitura-app.service, la única unidad que puede instalar paquetes.
+"""
+
+import grp
+import hashlib
+import json
+import os
+import pwd
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from .apply import command
+from .formatting import execute, store
+from .jobs import Failure, Operation
+from .mounts import NAMES, ROLES, assigned
+from .storage import inventory
+from .system import unit_installed
+
+STEPS = ("check", "download", "install", "configure", "start", "verify", "restore")
+UNIT = "confitura-app.service"
+RUN = Path("/run/confitura-app")
+# La unidad se detiene a los 30 minutos. El ejecutor espera algo más.
+TIMEOUT = 1860
+PLAN_ID = re.compile(r"[0-9a-f]{64}")
+# Solo ASCII visible: es lo que se puede teclear en cualquier televisor o equipo.
+PASSWORD = re.compile(r"[!-~]([ -~]{8,62})[!-~]")
+FREE = 300 * 1024 * 1024
+
+# Aplicaciones que se pueden instalar y su nombre.
+APPS = {"samba": "Samba"}
+SHARE = ROLES["library"]
+USER = "familia"
+COMMENT = "Carpetas compartidas de Confitura"
+GROUP = "confitura-datos"
+SERVICE = "smbd.service"
+CONF = "etc/samba/smb.conf"
+PREVIOUS = "etc/samba/smb.conf.antes-de-confitura"
+DROPIN = "etc/systemd/system/smbd.service.d/confitura.conf"
+MARK = "# Generado por Confitura. Una nueva instalación sustituye este archivo."
+# SECURITY: sin invitados, sin impresoras, sin carpetas creadas por usuarios y solo
+# desde redes privadas. Las copias no se comparten: un equipo infectado las cifraría.
+CONFIG = f"""{MARK}
+[global]
+   server role = standalone server
+   server string = Confitura
+   workgroup = WORKGROUP
+   map to guest = Never
+   restrict anonymous = 2
+   disable netbios = yes
+   smb ports = 445
+   hosts allow = 127.0.0.1 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+   load printers = no
+   disable spoolss = yes
+   printcap name = /dev/null
+   usershare max shares = 0
+   logging = systemd
+
+[{NAMES["library"]}]
+   path = {SHARE}
+   valid users = {USER}
+   read only = no
+   force group = {GROUP}
+   create mask = 0664
+   directory mask = 2775
+   veto files = /lost+found/
+"""
+# Sin disco no arranca y al desconectarlo se detiene: nada se escribe en la SD. Si está
+# habilitado, arranca también al montar el disco: systemd no lo reintenta si este llega tarde.
+DEPENDENCY = f"""{MARK}
+[Unit]
+RequiresMountsFor={SHARE}
+BindsTo=media-Biblioteca.mount
+After=media-Biblioteca.mount
+AssertPathIsMountPoint={SHARE}
+
+[Service]
+# Un disco recién asignado es de root y nadie podría escribir. Con «-», un fallo queda en
+# el registro sin impedir el arranque: al instalar el paquete el grupo todavía no existe.
+ExecStartPre=-/usr/bin/chgrp {GROUP} {SHARE}
+ExecStartPre=-/usr/bin/chmod g+rwxs {SHARE}
+
+[Install]
+WantedBy=media-Biblioteca.mount
+"""
+ACCOUNTS = f"""g {GROUP} -
+u {USER} - "{COMMENT}" /nonexistent /usr/sbin/nologin
+m {USER} {GROUP}
+"""
+ENVIRONMENT = {"DEBIAN_FRONTEND": "noninteractive", "LC_ALL": "C.UTF-8",
+               # Conserva la configuración que se escribe antes de instalar.
+               "UCF_FORCE_CONFFOLD": "1"}
+APT = ("/usr/bin/apt-get", "-q", "-y", "-o", "DPkg::Lock::Timeout=300", "-o", "Dpkg::Use-Pty=0",
+       "-o", "Acquire::Retries=3", "-o", "Acquire::http::Timeout=30", "-o", "Acquire::https::Timeout=30")
+# RISK: instalar puede obligar a quitar otros paquetes. --no-remove lo cancela.
+# --fix-broken permite repetir una instalación que se cortó con dependencias a medias.
+INSTALL = ("install", "--no-remove", "--no-install-recommends", "--fix-broken", "samba")
+
+
+# Vista previa, sin permisos especiales
+
+
+def status(root=Path("/")):
+    """absent, managed (la instaló Confitura) o foreign (instalada por otro medio)."""
+    if not unit_installed(root, SERVICE):
+        return "absent"
+    try:
+        with open(root / CONF, encoding="utf-8", errors="replace") as stream:
+            return "managed" if stream.readline().rstrip("\n") == MARK else "foreign"
+    except OSError:
+        return "foreign"
+
+
+def in_use(root=Path("/"), command=command):
+    """Funciones que está usando una aplicación en marcha: no se pueden cambiar."""
+    if status(root) == "managed" and command("/usr/bin/systemctl", "is-active", "--quiet", SERVICE):
+        return {SHARE: APPS["samba"]}
+    return {}
+
+
+def _warnings(root):
+    found = []
+    try:
+        if re.search(r"^ENABLED=yes", (root / "etc/ufw/ufw.conf").read_text(), re.M):
+            found.append("El cortafuegos UFW está activo y puede bloquear Samba. Permite el puerto 445 desde tu red.")
+    except OSError:
+        pass  # Sin UFW, o sin permiso para saberlo.
+    try:
+        with os.scandir(root / SHARE[1:]) as content:
+            if any(entry.name != "lost+found" and not entry.is_symlink()
+                   and not entry.stat(follow_symlinks=False).st_mode & 0o002
+                   and not _shared(entry.stat(follow_symlinks=False)) for entry in content):
+                found.append("El disco ya tiene archivos. Los que pertenezcan a otro usuario pueden quedar "
+                             "en solo lectura. Confitura no cambia sus permisos.")
+    except OSError:
+        pass  # El panel puede no tener permiso de lectura.
+    return found
+
+
+def _shared(info):
+    try:
+        return info.st_gid == grp.getgrnam(GROUP).gr_gid and bool(info.st_mode & 0o020)
+    except KeyError:
+        return False
+
+
+def preview(app, disks, choices, root=Path("/")):
+    """Qué se haría. plan_id cambia si deja de ser cierto lo que vio el propietario."""
+    if app not in APPS:
+        raise ValueError
+    errors = []
+    current = status(root)
+    if current == "foreign":
+        errors.append("Samba ya está instalado por otro medio. Confitura no lo modifica.")
+    choice = choices.get("library")
+    if disks is None:
+        errors.append("No se han podido consultar los discos.")
+    elif not choice:
+        errors.append("Asigna antes un disco a Biblioteca.")
+    elif not any(v["uuid"] == choice["uuid"] and SHARE in v["mounts"] for d in disks for v in d["volumes"]):
+        errors.append("El disco de Biblioteca no está conectado o no está montado.")
+    if errors:
+        return {"errors": errors, "warnings": [], "plan_id": None}
+    content = json.dumps([app, CONFIG, DEPENDENCY, current, choice], sort_keys=True).encode()
+    return {"errors": [], "warnings": _warnings(root), "name": APPS[app], "installed": current == "managed",
+            "share": NAMES["library"], "path": SHARE, "user": USER,
+            "plan_id": hashlib.sha256(content).hexdigest()}
+
+
+def valid_password(password):
+    return isinstance(password, str) and bool(PASSWORD.fullmatch(password))
+
+
+# Ejecutor
+
+
+class Install:
+    """Parte del ejecutor: ni instala paquetes ni tiene red."""
+
+    def __init__(self, state, run=RUN, command=command, inventory=inventory, assigned=assigned, root=Path("/")):
+        self.state, self.requests = Path(state) / "app", Path(run)
+        self.command, self.inventory, self.assigned, self.root = command, inventory, assigned, root
+
+    def operation(self):
+        return Operation(STEPS, self.parse, self.run, self.recover)
+
+    @staticmethod
+    def parse(args):
+        if set(args) != {"app", "plan_id", "password"} or not all(isinstance(v, str) for v in args.values()):
+            raise ValueError
+        if args["app"] not in APPS or not PLAN_ID.fullmatch(args["plan_id"]) or not valid_password(args["password"]):
+            raise ValueError
+        # SECURITY: el resumen se guarda en el historial. No incluye la contraseña.
+        return args, {"app": args["app"], "plan_id": args["plan_id"]}
+
+    def run(self, params, step, job):
+        step("check")
+        disks = self.inventory()
+        if preview(params["app"], disks, self.assigned(disks or []), self.root)["plan_id"] != params["plan_id"]:
+            raise Failure("plan_changed")
+        try:
+            self.state.mkdir(mode=0o700, exist_ok=True)
+            # SECURITY: la contraseña solo pasa por memoria. La unidad borra el archivo al leerlo.
+            store(self.requests / "request.json", {"job": job, "action": "install", "password": params["password"]})
+        except OSError:
+            self._withdraw()
+            raise Failure("save_failed")
+        self._start(job, step)
+        result = self._result(job)
+        if result.get("state") != "done":
+            # Sin resultado final, la unidad se detuvo a medias.
+            if result.get("state") != "failed":
+                result = self._repair(job)
+                raise Failure("install_failed", result.get("recovery") or "manual")
+            raise Failure(result["error"], result["recovery"])
+
+    def recover(self, job):
+        """Nunca repite la instalación: la contraseña ya no existe. Repara y deja la aplicación detenida."""
+        self._withdraw()
+        self._start(job["id"])  # Si la unidad sigue en marcha, espera a que termine.
+        result = self._result(job["id"])
+        if result.get("state") == "done":
+            return "succeeded", None, "not_needed"
+        if result.get("state") != "failed":
+            result = {**self._repair(job["id"]), "error": "interrupted"}
+        return "failed", result["error"], result.get("recovery") or "manual"
+
+    def _repair(self, job):
+        self.state.mkdir(mode=0o700, exist_ok=True)
+        store(self.requests / "request.json", {"job": job, "action": "repair"})
+        self._start(job)
+        result = self._result(job)
+        return result if result.get("state") == "failed" else {}
+
+    def _start(self, job, step=None):
+        worker = threading.Thread(target=self.command, args=("/usr/bin/systemctl", "start", UNIT),
+                                  kwargs={"timeout": TIMEOUT})
+        worker.start()
+        shown = "check"
+        while worker.is_alive():
+            worker.join(1)
+            current = self._result(job).get("step")
+            if step and current in STEPS and current != shown:
+                try:
+                    step(current)
+                    shown = current
+                except Exception:
+                    pass  # Solo es informativo. Un fallo del historial no debe abandonar la instalación.
+        self._withdraw()
+
+    def _withdraw(self):
+        for name in ("request.json", "request.tmp"):  # store escribe antes el segundo.
+            (self.requests / name).unlink(missing_ok=True)
+
+    def _result(self, job):
+        try:
+            result = json.loads((self.state / "result.json").read_text())
+            return result if result["job"] == job else {}
+        except (OSError, ValueError, KeyError, TypeError):
+            return {}
+
+
+# Unidad confitura-app.service
+
+
+def listening():
+    try:
+        socket.create_connection(("127.0.0.1", 445), timeout=10).close()
+        return True
+    except OSError:
+        return False
+
+
+def package():
+    """Estado de samba según dpkg. absent si no está o solo quedan sus ajustes."""
+    result = subprocess.run(["/usr/bin/dpkg-query", "-W", "-f", "${db:Status-Status}", "samba"],
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    return "absent" if result.returncode or result.stdout in ("not-installed", "config-files") else result.stdout
+
+
+def account():
+    """Comentario de la cuenta, o None si no existe."""
+    try:
+        return pwd.getpwnam(USER).pw_gecos
+    except KeyError:
+        return None
+
+
+def share_folder(path):
+    """Deja escribir al grupo en la carpeta principal. No toca su contenido ni su propietario."""
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fchown(descriptor, -1, grp.getgrnam(GROUP).gr_gid)
+        os.fchmod(descriptor, os.fstat(descriptor).st_mode & 0o7777 | 0o2070)
+    finally:
+        os.close(descriptor)
+
+
+class Installer:
+    def __init__(self, state, run=RUN, root=Path("/"), execute=execute, package=package, account=account,
+                 listening=listening, ismount=os.path.ismount, share_folder=share_folder,
+                 free=lambda: shutil.disk_usage("/").free, sleep=time.sleep):
+        self.state, self.requests, self.root = Path(state) / "app", Path(run), root
+        self.execute, self.package, self.account = execute, package, account
+        self.listening, self.ismount, self.share_folder, self.free = listening, ismount, share_folder, free
+        self.sleep, self.journal = sleep, self.state / "journal.json"
+
+    def main(self):
+        path = self.requests / "request.json"
+        try:
+            request = json.loads(path.read_text())
+        except FileNotFoundError:
+            return
+        path.unlink()
+        self.result = {"job": request["job"], "state": "running", "step": "check",
+                       "error": None, "recovery": "not_needed"}
+        try:
+            if request["action"] == "repair":
+                self._repair()
+            else:
+                self._install(request["password"])
+            self.result["state"] = "done"
+        except Failure as failure:
+            self.result.update(state="failed", error=failure.error, recovery=failure.recovery)
+        except Exception as error:
+            # SECURITY: el mensaje podría contener argumentos. Solo se registra el tipo.
+            print("Instalación fallida:", type(error).__name__, file=sys.stderr)
+            self.result.update(state="failed", error="internal", recovery="manual")
+        finally:
+            store(self.state / "result.json", self.result)
+        if self.result["state"] == "done":
+            # Después del resultado: un corte entre ambos no debe deshacer lo que terminó bien.
+            self.journal.unlink(missing_ok=True)
+
+    def _restoring(self):
+        try:
+            self._step("restore")
+        except OSError:
+            pass  # Recuperar es prioritario, aunque el disco lleno impida anotarlo.
+
+    def _step(self, name):
+        self.result["step"] = name
+        store(self.state / "result.json", self.result)
+
+    def _systemctl(self, *args):
+        return self.execute("/usr/bin/systemctl", *args)
+
+    def _install(self, password):
+        self._step("check")
+        # El de un intento anterior ya se usó. Describe un estado que puede haber cambiado.
+        self.journal.unlink(missing_ok=True)
+        if status(self.root) == "foreign":
+            raise Failure("app_foreign")
+        if not self.ismount(self.root / SHARE[1:]):
+            raise Failure("disk_missing")
+        if self.account() not in (None, COMMENT):
+            raise Failure("account_exists")
+        fresh = self.package() != "installed"
+        if fresh:
+            if self.package() == "absent" and self.listening():
+                raise Failure("port_busy")
+            if self.free() < FREE:
+                raise Failure("no_space")
+            self._step("download")
+            self._download()
+        journal = {"active": not fresh and self._systemctl("is-active", "--quiet", SERVICE), "fresh": fresh,
+                   "files": {name: self._read(name) for name in (CONF, DROPIN)}}
+        store(self.journal, journal)
+        try:
+            self._change(password, fresh, journal)
+        except Exception as error:
+            code = error.error if isinstance(error, Failure) else "internal"
+            self._restoring()
+            raise Failure(code, self._undo(journal))
+
+    def _download(self):
+        """Todavía no cambia la configuración ni instala nada nuevo."""
+        if self.package() != "absent":
+            # Resto de una instalación interrumpida. Si no basta, apt-get completa lo que falte.
+            self.execute("/usr/bin/dpkg", "--configure", "-a")
+        # Un repositorio ajeno caído no debe impedirlo: si faltan los paquetes, falla el paso siguiente.
+        self.execute(*APT, "update")
+        if not self.execute(*APT, "--simulate", *INSTALL):
+            raise Failure("packages_unavailable")
+        # apt no espera si otra actualización está descargando.
+        for wait in (10, 30, None):
+            if self.execute(*APT, "--download-only", *INSTALL):
+                return
+            if wait:
+                self.sleep(wait)
+        raise Failure("download_failed")
+
+    def _change(self, password, fresh, journal):
+        self._step("install" if fresh else "configure")
+        previous = self._read(CONF)
+        if previous is not None and not previous.startswith(MARK + "\n"):
+            copy, number = PREVIOUS, 0
+            while self._read(copy) not in (None, previous):  # No pisa la copia de otro intento.
+                number += 1
+                copy = f"{PREVIOUS}.{number}"
+            self._write(copy, previous)
+        # Va antes que el paquete: Debian arranca Samba nada más instalarlo.
+        self._write(CONF, CONFIG)
+        self._write(DROPIN, DEPENDENCY)
+        if fresh:
+            if not self.execute(*APT, *INSTALL):
+                raise Failure("install_failed")
+            self._step("configure")
+        # El paquete no debe haber cambiado la configuración.
+        if self._read(CONF) != CONFIG or not self.execute("/usr/bin/testparm", "-s", str(self.root / CONF)):
+            raise Failure("config_failed")
+        if not self.execute("/usr/bin/systemd-sysusers", "-", text=ACCOUNTS) or self.account() != COMMENT:
+            raise Failure("account_failed")
+        if not self.ismount(self.root / SHARE[1:]):
+            raise Failure("disk_missing")
+        try:
+            self.share_folder(self.root / SHARE[1:])
+        except (OSError, KeyError):
+            raise Failure("folder_failed")
+        journal["password"] = True  # Desde aquí no se puede volver a la anterior.
+        store(self.journal, journal)
+        # SECURITY: por la entrada estándar. En los argumentos la vería cualquier usuario.
+        if not self.execute("/usr/bin/smbpasswd", "-s", "-a", USER, text=f"{password}\n{password}\n"):
+            raise Failure("account_failed")
+        self._step("start")
+        self._systemctl("daemon-reload")
+        self._systemctl("disable", "--now", "nmbd.service")  # Sin NetBIOS no hace falta.
+        if not self._systemctl("enable", SERVICE) or not self._systemctl("restart", SERVICE):
+            raise Failure("start_failed")
+        self._step("verify")
+        if not self._systemctl("is-active", "--quiet", SERVICE) or not self.listening():
+            raise Failure("start_failed")
+
+    def _undo(self, journal):
+        """restored si queda como antes, repeat si los paquetes se quedan con Samba detenido y
+        password si Samba sigue en marcha, quizá ya con la contraseña nueva."""
+        try:
+            present = self.package() != "absent"
+            if present and not journal["active"]:
+                # Se conserva la configuración propia: identifica la instalación para repetirla.
+                self._systemctl("disable", "--now", SERVICE)
+                return "manual" if self._systemctl("is-active", "--quiet", SERVICE) else "repeat"
+            for name, content in journal["files"].items():
+                if content is None:
+                    (self.root / name).unlink(missing_ok=True)
+                else:
+                    self._write(name, content)
+            self._systemctl("daemon-reload")
+            if not present:
+                return "restored"
+            if not self._systemctl("restart", SERVICE) or not self.listening():
+                return "manual"
+            return "password" if journal.get("password") else "restored"
+        except (OSError, subprocess.SubprocessError):
+            return "manual"
+
+    def _repair(self):
+        self._restoring()
+        try:
+            journal = json.loads(self.journal.read_text())
+        except FileNotFoundError:
+            raise Failure("interrupted")  # Se guarda antes del primer cambio.
+        if journal["fresh"]:
+            # RISK: termina también otros paquetes a medias, como pide dpkg tras un corte.
+            self.execute("/usr/bin/dpkg", "--configure", "-a")
+        recovery = self._undo(journal)
+        self.journal.unlink()
+        raise Failure("interrupted", recovery)
+
+    def _read(self, name):
+        """Conserva cualquier contenido, también el que no sea UTF-8 o use saltos de Windows."""
+        try:
+            with open(self.root / name, encoding="utf-8", errors="surrogateescape", newline="") as stream:
+                return stream.read()
+        except FileNotFoundError:
+            return None
+
+    def _write(self, name, content):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary = tempfile.mkstemp(prefix=".confitura-", dir=path.parent)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8", errors="surrogateescape", newline="") as stream:
+                stream.write(content)
+                os.fchmod(stream.fileno(), 0o644)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, path)
+        except BaseException:
+            os.unlink(temporary)
+            raise
+
+
+# Textos para la terminal. El panel tiene los suyos en panel.js.
+ERRORS = {
+    "plan_changed": "El disco o Samba han cambiado desde la vista previa. Vuelve a empezar.",
+    "app_foreign": "Samba ya está instalado por otro medio. Confitura no lo modifica.",
+    "disk_missing": "El disco de Biblioteca no está montado.",
+    "account_exists": f"Ya existe en el equipo un usuario llamado {USER} que no es de Confitura.",
+    "port_busy": "Otro programa usa ya el puerto 445.",
+    "no_space": "No hay espacio suficiente en el disco del sistema. Hacen falta 300 MB.",
+    "packages_unavailable": "No se encuentran los paquetes de Samba o entran en conflicto con otros instalados. "
+                            "Revisa la conexión a Internet.",
+    "download_failed": "No se han podido descargar los paquetes. Revisa la conexión a Internet. "
+                       "Si el equipo se está actualizando, espera a que termine.",
+    "install_failed": "La instalación de los paquetes no ha terminado.",
+    "config_failed": "La configuración de Samba no es la esperada.",
+    "account_failed": "No se ha podido crear la cuenta de las carpetas compartidas.",
+    "folder_failed": "No se ha podido preparar la carpeta Biblioteca.",
+    "start_failed": "Samba no arranca. Revisa sudo journalctl -u smbd.service -n 50",
+    "save_failed": "No se ha podido guardar la petición.",
+}
+RECOVERY = {"repeat": "Samba ha quedado detenido. Puedes repetir la instalación.",
+            "password": "Samba sigue en marcha, pero la contraseña puede ser ya la nueva. Repite el cambio."}
+
+
+if __name__ == "__main__":
+    os.environ.update(ENVIRONMENT)
+    Installer(sys.argv[1]).main()

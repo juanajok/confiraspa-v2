@@ -18,7 +18,7 @@ La simulación no comprueba el hardware, la red ni los permisos. Para instalar e
 sudo bash deploy/install.sh
 ```
 
-El script instala python3-aiohttp, OpenSSL, curl e iproute2 si hacen falta. Copia el panel a `/opt/confitura`, guarda el certificado y el resumen del código en `/etc/confitura` y habilita `confitura.service`. El panel usa la cuenta de sistema dedicada `confitura-panel`, sin inicio de sesión, para que D-Bus pueda identificarlo incluso en Raspberry Pi OS Lite. La cuenta de administración se guarda en `/var/lib/confitura/admin.sqlite` con un verificador scrypt. También instala `confitura-executor.service`, un proceso root separado que aplica los cambios autorizados. En esta versión solo gestiona los montajes de Biblioteca, Descargas y Copias. Solo root y el panel pueden usar su socket, `/run/confitura-executor.sock`. Guarda el historial en `/var/lib/confitura-executor`. Con `sudo confitura trabajos` se consulta por SSH. [Diseño y límites](ejecutor.md).
+El script instala python3-aiohttp, OpenSSL, curl e iproute2 si hacen falta. Copia el panel a `/opt/confitura`, guarda el certificado y el resumen del código en `/etc/confitura` y habilita `confitura.service`. El panel usa la cuenta de sistema dedicada `confitura-panel`, sin inicio de sesión, para que D-Bus pueda identificarlo incluso en Raspberry Pi OS Lite. La cuenta de administración se guarda en `/var/lib/confitura/admin.sqlite` con un verificador scrypt. También instala `confitura-executor.service`, un proceso root separado que aplica los cambios autorizados. En esta versión gestiona los montajes de Biblioteca, Descargas y Copias, el formateo de discos y la instalación de Samba. Solo root y el panel pueden usar su socket, `/run/confitura-executor.sock`. Guarda el historial en `/var/lib/confitura-executor`. Con `sudo confitura trabajos` se consulta por SSH. [Diseño y límites](ejecutor.md).
 
 El script no ejecuta las etapas de Confiraspa ni modifica el cortafuegos.
 
@@ -99,7 +99,7 @@ Si el formateo se interrumpe, el disco queda a medias y el panel ofrece repetirl
 
 ## Elegir aplicaciones
 
-Es una vista previa. Confitura todavía no instala aplicaciones ni guarda la selección.
+La selección es una vista previa y no se guarda. Por ahora Confitura solo instala [Samba](#instalar-samba).
 
 1. En «Aplicaciones», pulsa «Ver aplicaciones» y elige un perfil. Puedes ajustarlo o dejarlo vacío.
 2. Pulsa «Ver qué hace falta». Verás qué se instalaría, qué se añade porque otra aplicación lo necesita, qué discos faltan por asignar y qué datos se conservan al desinstalar.
@@ -111,6 +111,33 @@ Por SSH, sin argumentos muestra el catálogo y los perfiles
 ```bash
 confitura aplicaciones
 confitura aplicaciones sonarr samba --copias
+```
+
+## Instalar Samba
+
+Samba comparte la carpeta Biblioteca con los equipos de tu red. Esta función se ha probado en QEMU y todavía no en una placa física. Necesita conexión a Internet y un disco asignado a Biblioteca.
+
+1. En «Aplicaciones», elige Samba, pulsa «Ver qué hace falta» y después «Instalar Samba…».
+2. Escribe dos veces una contraseña de 10 a 64 caracteres, sin tildes ni eñes y distinta de la de Confitura.
+3. Al terminar, el panel muestra la dirección. En Windows es `\\IP\Biblioteca`. En macOS, Linux y móviles, `smb://IP/Biblioteca`. El usuario es `familia`.
+
+Por SSH
+
+```bash
+sudo confitura instalar samba
+```
+
+- Para cambiar la contraseña, repite la instalación.
+- Si usas UFW, permite el puerto 445 desde tu red. Confitura no cambia el cortafuegos.
+- Si Samba ya estaba instalado por otro medio, Confitura no lo modifica.
+- Los archivos que ya tenía el disco pueden quedar en solo lectura si pertenecen a otro usuario.
+- Si se desconecta el disco, Samba se detiene. Vuelve al [montarlo de nuevo](#asignar-los-discos).
+- Para cambiar el disco de Biblioteca, detén antes Samba con `sudo systemctl stop smbd`. Arranca otra vez al montar el nuevo.
+
+Detenerlo, actualizarlo o desinstalarlo desde el panel todavía no es posible. Para ver por qué ha fallado
+
+```bash
+sudo journalctl -u confitura-app.service -u smbd.service -n 50 --no-pager
 ```
 
 ## Mantenimiento y límites

@@ -1,6 +1,6 @@
 # Diseño del ejecutor
 
-Diseño para [#36](https://github.com/juanajok/confiraspa-v2/issues/36) y para la segunda parte de [#34](https://github.com/juanajok/confiraspa-v2/issues/34). **Las cuatro entregas están implementadas**: el ejecutor, la aplicación de montajes, el volumen compartido y el formateo. Amplía el paso «Aplicación» de la [arquitectura](arquitectura.md) y sustituye al [spike](../spike/README.md) como referencia.
+Diseño para [#36](https://github.com/juanajok/confiraspa-v2/issues/36) y para la segunda parte de [#34](https://github.com/juanajok/confiraspa-v2/issues/34). **Las cuatro entregas están implementadas**: el ejecutor, la aplicación de montajes, el volumen compartido y el formateo. Después se añadió la [instalación de Samba](#instalar-samba), primera parte de [#37](https://github.com/juanajok/confiraspa-v2/issues/37). Amplía el paso «Aplicación» de la [arquitectura](arquitectura.md) y sustituye al [spike](../spike/README.md) como referencia.
 
 ## Decisiones tomadas
 
@@ -12,7 +12,7 @@ Diseño para [#36](https://github.com/juanajok/confiraspa-v2/issues/36) y para l
 
 ## Alcance
 
-Hay dos operaciones que modifican el equipo. La primera es aplicar los montajes que muestra la [vista previa](arquitectura.md#vista-previa-de-montajes), también con un volumen compartido. El [formateo](#formatear) es la segunda. Gestionar aplicaciones llega después, con su propia revisión.
+Hay tres operaciones que modifican el equipo. La primera es aplicar los montajes que muestra la [vista previa](arquitectura.md#vista-previa-de-montajes), también con un volumen compartido. El [formateo](#formatear) es la segunda e [instalar Samba](#instalar-samba), la tercera. Detener, actualizar y desinstalar aplicaciones llega después.
 
 Quedan fuera la ejecución de scripts de Confiraspa, los comandos libres y la edición de `.env`.
 
@@ -50,6 +50,8 @@ Este aislamiento limita los errores, pero **no contiene a un atacante que contro
 
 El ejecutor no puede distinguir una petición del propietario de otra fabricada por un panel comprometido. Podría reasignar volúmenes ext4 no protegidos o retirar montajes de Confitura. No podría elegir rutas, opciones de montaje ni comandos. Tampoco formatear un disco con contenido reconocible: eso se reserva para SSH.
 
+También podría instalar Samba o cambiar su contraseña y, con ella, leer y modificar Biblioteca desde la red. No podría elegir otro paquete, otra carpeta ni otra configuración.
+
 ## Protocolo
 
 Cada conexión lleva una petición y una respuesta, en una línea JSON de hasta 16 KiB y con 5 segundos para enviarla. La petición tiene `op` y `args`, y las que crean un trabajo añaden `request_id`. Una clave desconocida, ausente o de otro tipo se rechaza.
@@ -58,6 +60,7 @@ Cada conexión lleva una petición y una respuesta, en una línea JSON de hasta 
 | --- | --- | --- |
 | `storage.apply` | `roles`, `plan_id` | Crea un trabajo y devuelve su identificador |
 | `storage.format` | `disk`, `issued`, `format_id`, `confirm` | Crea un trabajo que [formatea un disco](#formatear) |
+| `app.install` | `app`, `plan_id`, `password` | Crea un trabajo que [instala Samba](#instalar-samba) o cambia su contraseña |
 | `job.get` | `id` | Estado de un trabajo |
 | `job.list` | Ninguno | Los 50 últimos |
 
@@ -72,6 +75,8 @@ Cada conexión lleva una petición y una respuesta, en una línea JSON de hasta 
 | `POST /api/v1/storage/apply` | 202 con el trabajo, 409 si hay otro en marcha, 503 si el ejecutor no responde |
 | `POST /api/v1/storage/format/plan` | Datos del disco, `issued` y `format_id`, o el motivo del rechazo |
 | `POST /api/v1/storage/format` | Como `apply`, y 403 si la contraseña no es correcta |
+| `POST /api/v1/apps/plan` | Carpeta, usuario, avisos y `plan_id`, o el motivo del rechazo |
+| `POST /api/v1/apps/install` | Como `apply`, y 422 si la contraseña no sirve o es la del panel |
 | `GET /api/v1/jobs` y `GET /api/v1/jobs/{id}` | Trabajos, con sesión |
 
 Por SSH, `sudo confitura trabajos` muestra el historial. `sudo confitura montajes` muestra la asignación actual. Con `--biblioteca`, `--descargas` o `--copias` y un UUID, o con `--quitar`, muestra el plan, pide confirmación y lo envía por el mismo socket. Ninguno de los dos escribe por su cuenta.
@@ -85,13 +90,13 @@ Se guardan en SQLite, en `/var/lib/confitura-executor`, con permisos 0700 y prop
 | `id`, `request_id`, `operation`, `origin` | Identificación y origen (`panel` o `terminal`) |
 | `state` | `running`, `succeeded` o `failed` |
 | `step` | Paso actual, de una lista fija |
-| `error`, `recovery` | Código de error de una lista fija, y `not_needed`, `restored`, `manual` o `repeat` |
+| `error`, `recovery` | Código de error de una lista fija, y `not_needed`, `restored`, `manual`, `repeat` o `password` |
 | `summary` | Funciones, rutas y UUID, o el disco formateado |
 | `created_at`, `finished_at` | Fechas |
 
 No existe el estado «pendiente» porque no hay cola. Se conservan los 200 últimos trabajos.
 
-**Secretos.** El trabajo nunca guarda la salida de los comandos ni líneas de `fstab` ajenas a Confitura. El panel traduce los códigos de error a textos propios. Las operaciones con contraseñas, como Samba en [#37](https://github.com/juanajok/confiraspa-v2/issues/37), deberán declarar qué campos son secretos y excluirlos del resumen.
+**Secretos.** El trabajo nunca guarda la salida de los comandos ni líneas de `fstab` ajenas a Confitura. El panel traduce los códigos de error a textos propios. La contraseña de Samba tampoco entra en el resumen: solo pasa por un archivo en memoria que se [borra al leerlo](#contraseña).
 
 **Exclusión.** Cada trabajo toma también los bloqueos del instalador de Confitura y del `install.sh` de Confiraspa. Así no coinciden dos escrituras de `fstab` ni una actualización reinicia el ejecutor a medias. El del instalador está en `/run/lock` para que el ejecutor pueda abrirlo. Al arrancar, la revisión de trabajos interrumpidos espera a que quede libre. Una edición manual no usa bloqueos y se detecta comparando el archivo justo antes de sustituirlo. Queda un margen mínimo entre la comparación y la sustitución.
 
@@ -131,7 +136,7 @@ Las líneas llevan `nofail`, por lo que un disco ausente no impide arrancar.
 Si falta el disco, `/media/Biblioteca` es una carpeta normal de la SD y un servicio podría llenarla. Hay dos protecciones:
 
 1. **Carpeta inmutable.** Antes de montar, el ejecutor aplica `chattr +i` a la carpeta vacía. Sin disco, ni siquiera root puede crear archivos dentro por descuido. Con el disco montado no afecta, porque la marca está en la carpeta que queda debajo. Protege también a los scripts de Confiraspa.
-2. **Dependencia del servicio.** Desde [#37](https://github.com/juanajok/confiraspa-v2/issues/37), cada aplicación declarará `RequiresMountsFor=` para no arrancar sin su disco, y `BindsTo=` para detenerse si se desconecta.
+2. **Dependencia del servicio.** Cada aplicación declara `RequiresMountsFor=` para no arrancar sin su disco, y `BindsTo=` para detenerse si se desconecta. Samba es la primera.
 
 La primera forma parte de esta entrega. Requiere que la raíz admita la marca, como ext4. Si no la admite, el trabajo falla antes de escribir `fstab`.
 
@@ -188,13 +193,49 @@ La vista previa usa los datos que publica udev. Antes de escribir, la unidad lee
 - **Interrupciones.** La partición se llama `confitura-incompleto` hasta que tiene sistema de archivos. Si el disco se queda así, se puede volver a formatear. Tras un corte, el ejecutor nunca repite el formateo: espera a la unidad si sigue en marcha y mira cómo ha quedado el disco.
 - **Límite de tiempo.** 30 minutos.
 
+## Instalar Samba
+
+`app.install` instala el paquete de Debian, comparte Biblioteca y crea una sola cuenta, `familia`. Si Confitura ya instaló Samba, repetirlo cambia la contraseña y rehace la configuración.
+
+### Qué se comparte
+
+- Solo **Biblioteca**, con lectura y escritura. Copias no se comparte: un equipo infectado podría cifrarla.
+- Siempre con contraseña. No hay invitados, impresoras ni NetBIOS. Se escucha en el puerto 445 y se aceptan solo redes privadas.
+- Los archivos nuevos pertenecen al grupo `confitura-datos`, para que otras aplicaciones puedan usarlos. Confitura ajusta la carpeta principal cada vez que arranca Samba, para que sirva también un disco nuevo, y no cambia los permisos de lo que ya había. La vista previa avisa si algo puede quedar en solo lectura.
+- Si Samba se instaló por otro medio, no se toca.
+- Si UFW está activo, la vista previa avisa. Confitura no modifica el cortafuegos.
+
+### Contraseña
+
+Tiene de 10 a 64 caracteres ASCII, para poder teclearla en cualquier televisor. Debe ser distinta de la del panel, porque se guarda en más equipos. El panel lo comprueba con el mismo límite de intentos que el acceso, y la terminal, que no conoce esa contraseña, no puede hacerlo.
+
+El ejecutor la deja en `/run/confitura-app`, en memoria y legible solo por root. La unidad borra el archivo antes de actuar y pasa la contraseña a `smbpasswd` por la entrada estándar. No aparece en argumentos, registros ni historial.
+
+### Pasos de la instalación
+
+| Paso | Qué hace | Si falla |
+| --- | --- | --- |
+| 1. Revisar | Comprueba `plan_id`, disco montado, puerto 445 libre, cuenta y espacio | No hay cambios |
+| 2. Descargar | Actualiza los índices, simula la instalación y descarga los paquetes | No hay cambios de configuración |
+| 3. Instalar | Escribe **antes** la configuración propia, porque Debian arranca Samba al instalarlo | `restored` si no quedó ningún paquete. Si no, `repeat` |
+| 4. Configurar | Valida la configuración, crea la cuenta y prepara la carpeta | `repeat` |
+| 5. Arrancar y verificar | Habilita `smbd`, lo inicia y comprueba el puerto | `repeat` |
+
+- **`repeat`** significa que los paquetes se quedan, Samba está detenido y no arranca con el equipo. Se puede repetir la instalación.
+- Si Samba ya funcionaba y falla un cambio de contraseña, se recupera la configuración anterior y sigue en marcha. `password` avisa de que la contraseña puede ser ya la nueva.
+- La configuración que hubiera antes se guarda en `/etc/samba/smb.conf.antes-de-confitura`, con un número si ya había otra copia distinta.
+- Una instalación que obligue a quitar otros paquetes se cancela.
+- **Interrupciones.** Tras un corte, el ejecutor espera a la unidad si sigue en marcha. Si no, le pide que termine los paquetes a medias con `dpkg --configure -a` y deje Samba detenido. La instalación no continúa sola, porque la contraseña ya no existe.
+- **Unidad propia.** `confitura-app.service` es la única que instala paquetes. APT necesita root, red y escribir en el sistema, así que su aislamiento es mínimo. El ejecutor sigue sin red. La protección es una lista fija de aplicaciones y los repositorios firmados del equipo.
+- **Disco en uso.** Con Samba en marcha no se puede cambiar el disco de Biblioteca. Si se desconecta, Samba se detiene. Vuelve cuando el disco se monta otra vez, también si al arrancar el equipo tarda en aparecer.
+
 ## Pruebas
 
 | Nivel | Qué comprueba |
 | --- | --- |
 | Unitarias, en CI | Validación del protocolo, tamaños y tiempos, `plan_id`, repetición de peticiones, exclusión, ausencia de secretos y recuperación tras interrumpir cada paso |
-| QEMU, con systemd | Panel aceptado y `nobody` rechazado, montaje visible en todo el equipo, reinicio, disco ausente sin escrituras en la SD, disco ocupado, línea que no monta y apagado brusco entre los pasos 4 y 5 |
-| Placa física | Disco USB y NVMe, desconexión en caliente y corte de alimentación |
+| QEMU, con systemd | Panel aceptado y `nobody` rechazado, montaje visible en todo el equipo, reinicio, disco ausente sin escrituras en la SD, disco ocupado, línea que no monta y apagado brusco entre los pasos 4 y 5. Samba, con un cliente SMB real |
+| Placa física | Disco USB y NVMe, desconexión en caliente, corte de alimentación y acceso a Samba desde Windows, macOS y un móvil |
 
 El [laboratorio](../lab/README.md) cubre todos los casos de QEMU de la tabla con un disco desechable. Las pruebas en placa física están pendientes.
 
@@ -205,7 +246,9 @@ El [laboratorio](../lab/README.md) cubre todos los casos de QEMU de la tabla con
 | `fstab` dañado | Sustitución atómica, copia previa, líneas con `nofail` y recuperación al arrancar |
 | Disco equivocado | UUID único, disco de la vista previa, protección del arranque y nueva lectura antes de escribir |
 | Formatear un disco con datos | Solo discos sin contenido reconocible, lectura directa antes de escribir y confirmación con serie y contraseña |
-| Error en el código con privilegios | Dos operaciones, biblioteca estándar, argumentos en lista y sin shell |
+| Error en el código con privilegios | Tres operaciones, biblioteca estándar, argumentos en lista y sin shell |
+| Instalar paquetes desde el panel | Lista fija, repositorios del equipo, unidad propia y cancelación si hay que quitar algo |
+| Acceso a Biblioteca desde la red | Contraseña obligatoria y distinta de la del panel, solo redes privadas |
 | Conflicto con Confiraspa | Bloqueo compartido y rechazo de rutas o volúmenes que ya gestione |
 | Quitar Confitura deja montajes activos | El bloque de `fstab` está delimitado y funciona sin Confitura. La retirada manual se documentará |
 

@@ -88,7 +88,7 @@ def preview(name, disks, now=time.time):
     return {"errors": [], "disk": shown, "issued": issued, "format_id": digest(disk, issued)}
 
 
-def _store(path, data):
+def store(path, data):
     temporary = path.with_suffix(".tmp")
     descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(descriptor, "w") as stream:
@@ -136,7 +136,7 @@ class Format:
         try:
             step("format")
             self.state.mkdir(mode=0o700, exist_ok=True)
-            _store(self.state / "request.json", {"job": job, **{k: params[k] for k in ("disk", "issued", "format_id")}})
+            store(self.state / "request.json", {"job": job, **{k: params[k] for k in ("disk", "issued", "format_id")}})
             self.command("/usr/bin/systemctl", "start", UNIT, timeout=TIMEOUT)
             self._withdraw()
             result = self._result(job)
@@ -234,7 +234,7 @@ class Formatter:
         except Failure as failure:
             result.update(state="failed", error=failure.error)
         finally:
-            _store(self.state / "result.json", result)
+            store(self.state / "result.json", result)
 
     def _format(self, request, result):
         disk = find(self.inventory(), request["disk"])
@@ -252,7 +252,7 @@ class Formatter:
                 raise Failure("disk_changed")
             self._check(str(device), disk)
             result.update(state="started", started=True)
-            _store(self.state / "result.json", result)
+            store(self.state / "result.json", result)
             self._write(str(device))
         finally:
             os.close(held)

@@ -23,7 +23,6 @@ fi
 echo "f825dceb1d0e3429b920a51cd21fb41a20d806e1f4c13290830c320729cc9ccf  $image.xz" | sha256sum -c -
 xz -dc "$image.xz" > "$image"
 dd if="$image" of=boot bs=1M skip=8 count=512 status=none
-dd if="$image" of=root bs=1M skip=520 status=none
 7z e -y boot kernel8.img bcm2710-rpi-3-b.dtb bcm2711-rpi-4-b.dtb >/dev/null
 gzip -dc kernel8.img > Image
 if ! command -v qemu-system-aarch64 >/dev/null || ! command -v fdtput >/dev/null; then
@@ -32,23 +31,7 @@ if ! command -v qemu-system-aarch64 >/dev/null || ! command -v fdtput >/dev/null
         dpkg-deb -x "$package" tools
     done
 fi
-debugfs -R 'dump /var/lib/dpkg/status status' root
-debugfs -R 'dump /usr/share/keyrings/debian-archive-keyring.pgp debian.gpg' root
-mkdir -p keys
-cp debian.gpg keys/debian.gpg
-mkdir -p lists/partial debs/partial empty
-printf 'Dir::Etc::parts "%s/empty";\nDir::Etc::main "/dev/null";\nDir::Cache "%s";\n' "$PWD" "$PWD" > apt.conf
-echo "deb [arch=arm64] https://deb.debian.org/debian trixie main" >sources.list
-guest_apt() {
-    APT_CONFIG="$PWD/apt.conf" apt-get -o Dir::Etc::sourcelist="$PWD/sources.list" \
-      -o Dir::Etc::trustedparts="$PWD/keys" -o Dir::Etc::trusted="$PWD/empty/unused.gpg" \
-      -o Dir::Etc::sourceparts=- -o Dir::State::status="$PWD/status" \
-      -o Dir::State::lists="$PWD/lists" -o Dir::Cache::archives="$PWD/debs" \
-      -o APT::Architecture=arm64 -o Acquire::Languages=none "$@"
-}
-guest_apt update -o APT::Update::Error-Mode=any
-guest_apt -d -y --no-install-recommends install python3-aiohttp linux-image-arm64
-guest_apt download busybox-static
+bash "$repo/lab/packages.sh"
 dpkg-deb -x debs/linux-image-[0-9]*.deb kernel
 dpkg-deb -x busybox-static*.deb bb
 bash "$repo/lab/virt.sh"

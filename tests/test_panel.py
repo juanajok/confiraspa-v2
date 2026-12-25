@@ -73,6 +73,8 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.post("../storage/format", disk="x")).status, 401)
         self.assertEqual((await self.get("/api/v1/catalog")).status, 401)
         self.assertEqual((await self.post("../catalog/plan", apps=[], backup=False)).status, 401)
+        self.assertEqual((await self.post("../apps/plan", app="samba")).status, 401)
+        self.assertEqual((await self.post("../apps/install", app="samba")).status, 401)
         self.assertEqual((await self.get("/api/v1/jobs")).status, 401)
         self.assertEqual((await self.get("/api/v1/jobs/" + "0" * 16)).status, 401)
         args = dict(code=self.code, password=self.password)
@@ -162,6 +164,33 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         result = await answer.json()
         self.assertEqual([app["id"] for app in result["apps"]], ["transmission", "sonarr"])
         self.assertEqual({role["state"] for role in result["roles"]}, {"unknown"})
+
+    async def test_install(self):
+        await self.post("setup", code=self.code, password=self.password)
+        for bad in ({}, {"app": "plex"}, {"app": ["samba"]}, {"app": "samba", "x": 1}):
+            self.assertEqual((await self.post("../apps/plan", **bad)).status, 400)
+        with patch("confitura.server.inventory", lambda: None):
+            result = await (await self.post("../apps/plan", app="samba")).json()
+        self.assertTrue(result["errors"])
+        body = {"app": "samba", "plan_id": "a" * 64, "password": "carpetas-de-casa-9", "request_id": str(uuid.uuid4())}
+        sent = []
+
+        def call(operation, data, request_id, path):
+            sent.append((operation, data, request_id))
+            return {"job": {"id": "x"}}
+
+        with patch("confitura.server.call", call):
+            self.assertEqual((await self.post("../apps/install", origin="https://otro.local", **body)).status, 403)
+            self.assertEqual((await self.post("../apps/install", **{**body, "extra": 1})).status, 400)
+            # Ni débil, ni imposible de teclear, ni la misma que la del panel.
+            for password in ("1234567890", "corta", "contraseña-larga", 1, self.password):
+                self.assertEqual((await self.post("../apps/install", **{**body, "password": password})).status, 422)
+            self.assertEqual(sent, [])
+            self.assertEqual((await self.post("../apps/install", **body)).status, 202)
+            self.assertEqual(sent, [("app.install", {k: v for k, v in body.items() if k != "request_id"}, body["request_id"])])
+            # No sirve para adivinar la contraseña del panel.
+            answers = [(await self.post("../apps/install", **body)).status for _ in range(8)]
+        self.assertEqual(answers[-1], 429)
 
     async def test_format(self):
         await self.post("setup", code=self.code, password=self.password)

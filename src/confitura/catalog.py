@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 
+from . import apps as applications
 from .mounts import NAMES, ROLES
 from .system import unit_installed
 
@@ -23,6 +24,11 @@ APPS = CATALOG["apps"]
 def installed(app, root=Path("/")):
     mark = APPS[app]["detect"]
     return os.path.exists(root / mark[1:]) if mark.startswith("/") else unit_installed(root, mark)
+
+
+def status(app, root=Path("/")):
+    """Situación de las que instala Confitura. None en las demás."""
+    return applications.status(root) if app in applications.APPS else None
 
 
 def describe(root=Path("/")):
@@ -70,7 +76,7 @@ def plan(chosen, backup, disks, assigned, root=Path("/")):
         spec = APPS[app]
         ready = installed(app, root)
         apps.append({
-            "id": app, "name": spec["name"], "installed": ready,
+            "id": app, "name": spec["name"], "installed": ready, "status": status(app, root),
             # Solo se explica lo que no ha elegido la persona.
             "required_by": [] if app in chosen else [
                 APPS[other]["name"] for other in selected if any(app in group for group in APPS[other]["requires"])],

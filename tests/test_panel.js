@@ -10,6 +10,7 @@ function element() {
     append(...items) { this.children.push(...items); },
     focus() { focused = this; },
     replaceChildren() { this.children = []; },
+    get lastElementChild() { return this.children.at(-1); },
     get childElementCount() { return this.children.length; },
     get firstElementChild() { return {remove: () => this.children.shift()}; }
   };
@@ -32,6 +33,7 @@ const browser = {
   }},
   crypto: {randomUUID: () => 'peticion-' + ++requests},
   AbortController,
+  location: {hostname: '192.168.1.5'},
   setTimeout(callback) { poll = callback; },
   clearTimeout() { poll = undefined; },
   async fetch(url, options) {
@@ -47,6 +49,8 @@ const alarms = () => ui.alarmas.children.map(item => item.textContent).join('\n'
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 async function test() {
+  // Aquí children es un array. En el navegador no lo es y no tiene sus métodos.
+  assert.doesNotMatch(read('panel.js'), /\.children\.(?!length)/);
   // La Pi aún arranca: se explica y se reintenta sin intervención.
   replies.push([0]);
   vm.runInNewContext(read('panel.js'), browser);
@@ -396,9 +400,10 @@ async function test() {
       {id: 'sonarr', name: 'Sonarr', category: 'Descargas', summary: 'Series', installed: false}],
     profiles: [{id: 'solo', name: 'Solo Confitura', summary: 'Nada.', apps: [], backup: false},
       {id: 'nas', name: 'NAS', summary: 'Casa.', apps: ['samba'], backup: true}]};
+  let appJobs = [];
   const boxes = parent => parent.children.map(label => label.children[0]);
   const openCatalog = async () => {
-    replies.push([200, catalogReply]);
+    replies.push([200, catalogReply], [200, {jobs: appJobs}]);
     await ui.consultarCatalogo.onclick();
   };
   const reviewApps = async (status, result) => {
@@ -439,6 +444,71 @@ async function test() {
   await openCatalog();
   assert.equal(ui.avisoApps.textContent, '');
   assert.equal(boxes(ui.listaApps.children[3])[0].checked, true);
+  // Instalar Samba: revisa, pide la contraseña dos veces y sigue el trabajo.
+  const planned = {apps: [{...app, id: 'samba', name: 'Samba', status: 'absent'}]};
+  await reviewApps(200, planned);
+  const install = ui.planApps.children[0].children.at(-1);
+  assert.equal(install.textContent, 'Instalar Samba…');
+  replies.push([200, {errors: ['Asigna antes un disco a Biblioteca.'], warnings: [], plan_id: null}]);
+  await install.onclick();
+  assert.match(ui.avisoApps.textContent, /Asigna antes/);
+  assert.equal(ui.instalacion.hidden, true);
+  const offerInstall = async () => {
+    replies.push([200, {errors: [], warnings: ['UFW activo'], plan_id: 'p9', name: 'Samba', installed: false,
+      share: 'Biblioteca', path: '/media/Biblioteca', user: 'familia'}]);
+    await install.onclick();
+  };
+  await offerInstall();
+  assert.equal(calls.at(-1).options.body, '{"app":"samba"}');
+  assert.equal(ui.instalacion.hidden, false);
+  assert.equal(focused, ui.claveApp);
+  assert.match(ui.instalacionAviso.textContent, /UFW/);
+  const submitInstall = (one, two = one) => {
+    ui.claveApp.value = one;
+    ui.repetirApp.value = two;
+    return ui.instalacion.onsubmit({preventDefault() {}});
+  };
+  const sentBefore = calls.length;
+  await submitInstall('carpetas-de-casa-9', 'otra');
+  assert.match(ui.avisoApps.textContent, /no coinciden/);
+  await submitInstall('contraseña-larga');
+  assert.match(ui.avisoApps.textContent, /tildes/);
+  assert.equal(calls.length, sentBefore);
+  replies.push([422]);
+  await submitInstall('carpetas-de-casa-9');
+  assert.match(ui.avisoApps.textContent, /misma que la de Confitura/);
+  replies.push([0]);
+  await submitInstall('carpetas-de-casa-9');
+  assert.match(ui.avisoApps.textContent, /no se hará dos veces/);
+  const firstRequest = JSON.parse(calls.at(-1).options.body).request_id;
+  // Con otra contraseña no se reutiliza la petición anterior.
+  replies.push([0]);
+  await submitInstall('otra-clave-distinta-4');
+  assert.notEqual(JSON.parse(calls.at(-1).options.body).request_id, firstRequest);
+  replies.push([0]);
+  await submitInstall('carpetas-de-casa-9');
+  const lastRequest = JSON.parse(calls.at(-1).options.body).request_id;
+  const appJob = {id: 'j9', operation: 'app.install', state: 'running', step: 'install', finished_at: null};
+  replies.push([200, {job: appJob}]);
+  const following = submitInstall('carpetas-de-casa-9');
+  await tick();
+  await tick();
+  const sentInstall = JSON.parse(calls.at(-1).options.body);
+  assert.deepEqual(sentInstall, {app: 'samba', plan_id: 'p9', request_id: lastRequest, password: 'carpetas-de-casa-9'});
+  assert.equal(ui.claveApp.value, '');
+  assert.match(ui.trabajoApps.textContent, /Instalando los paquetes/);
+  assert.equal(ui.revisarApps.disabled, true);
+  const ended = {...appJob, state: 'succeeded', finished_at: 1};
+  appJobs = [ended];
+  replies.push([200, {job: ended}], [200, catalogReply], [200, {jobs: appJobs}],
+    [200, {apps: [{...app, id: 'samba', name: 'Samba', status: 'managed', installed: true}], roles: [], kept: [], backup: null}]);
+  await poll();
+  await following;
+  assert.match(ui.trabajoApps.textContent, /listo[^]*192\.168\.1\.5\\Biblioteca[^]*familia/);
+  assert.match(ui.planApps.children[0].children.at(-1).textContent, /cambiar contraseña/);
+  appJobs = [{...ended, state: 'failed', error: 'start_failed', recovery: 'repeat'}];
+  await openCatalog();
+  assert.match(ui.trabajoApps.textContent, /no arranca[^]*repetir la instalación/);
   // Una lectura automática lenta no bloquea los botones; salir la interrumpe.
   replies.push([200, {}, true], [0]);
   poll();
