@@ -16,7 +16,7 @@ from pathlib import Path
 from aiohttp import web
 
 from . import apps as applications
-from . import catalog, settings, wizard
+from . import catalog, settings, update, wizard
 from .account import digest, weak
 from .client import SOCKET, call
 from .formatting import annotate_format, preview
@@ -267,6 +267,23 @@ def create_app(state, assets, pairing, executor=SOCKET):
             raise web.HTTPBadRequest()
         return await submit("system.settings", data)
 
+    async def read_update(request):
+        if not authenticated(request):
+            raise web.HTTPUnauthorized()
+        return web.json_response(await asyncio.to_thread(update.describe))
+
+    async def change_update(request):
+        if not authenticated(request):
+            raise web.HTTPUnauthorized()
+        try:
+            data = await request.json()
+        except (ValueError, LookupError, RecursionError):
+            raise web.HTTPBadRequest()
+        install = request.path.endswith("/install")
+        if not isinstance(data, dict) or set(data) != ({"version", "request_id"} if install else {"request_id"}):
+            raise web.HTTPBadRequest()
+        return await submit("update.install" if install else "update.check", data)
+
     async def progress(request):
         if not authenticated(request):
             raise web.HTTPUnauthorized()
@@ -370,6 +387,9 @@ def create_app(state, assets, pairing, executor=SOCKET):
     app.router.add_post("/api/v1/apps/manage", manage)
     app.router.add_get("/api/v1/settings", read_settings)
     app.router.add_post("/api/v1/settings", change_settings)
+    app.router.add_get("/api/v1/update", read_update)
+    app.router.add_post("/api/v1/update/check", change_update)
+    app.router.add_post("/api/v1/update/install", change_update)
     app.router.add_get("/api/v1/wizard", progress)
     app.router.add_post("/api/v1/wizard", progress)
     app.router.add_get("/api/v1/jobs", jobs)

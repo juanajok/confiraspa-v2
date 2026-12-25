@@ -13,10 +13,11 @@ export LD_LIBRARY_PATH="$PWD/tools/usr/lib/x86_64-linux-gnu"
 export PATH="$PWD/tools/usr/bin:$PATH"
 mkdir -p payload/{web,src/confitura,deploy,debs,forge}
 cp "$repo"/web/{panel.html,panel.js,panel.css,horizonte.css} payload/web/
-cp "$repo"/src/confitura/{__init__,__main__,account,apps,catalog,client,executor,formatting,jobs,mounts,server,settings,storage,system,wizard,apply}.py payload/src/confitura/
-cp "$repo"/deploy/{install.sh,confitura,confitura.service,confitura-executor.service,confitura-executor.socket,confitura-format.service,confitura-app.service} payload/deploy/
+cp "$repo"/src/confitura/{__init__,__main__,account,apps,catalog,client,executor,formatting,jobs,mounts,release,server,settings,storage,system,update,wizard,apply}.py "$repo"/src/confitura/VERSION payload/src/confitura/
+cp "$repo"/deploy/{install.sh,confitura,confitura.service,confitura-executor.service,confitura-executor.socket,confitura-format.service,confitura-app.service,confitura-update.service,package.sh} payload/deploy/
 cp "$repo"/forge/catalog.json payload/forge/
-cp "$repo"/lab/{check.py,samba.py,guest.sh,probe.py,slow.py} payload/
+cp "$repo"/LICENSE payload/
+cp "$repo"/lab/{check.py,samba.py,update.py,guest.sh,probe.py,slow.py} payload/
 for package in debs/*.deb; do
     if [[ $package == */linux-image* ]]; then continue; fi
     name=${package##*/}
@@ -63,7 +64,7 @@ if (( code > 1 )); then exit "$code"; fi
     echo 'rm /etc/apt/sources.list.d/debian.sources'
     echo 'rm /etc/apt/sources.list.d/raspi.sources'
     echo 'write source /etc/apt/sources.list'
-    echo 'write guest.service /etc/systemd/system/confitura-lab.service'
+    echo 'write guest.service /etc/systemd/system/lab-confitura.service'
     echo "mkdir /lab"
     find payload -mindepth 1 -type d -printf 'mkdir /lab/%P\n'
     find payload -type f -printf 'write %p /lab/%P\n'

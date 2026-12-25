@@ -115,6 +115,12 @@ El asistente muestra de una en una las secciones del panel: ajustes, discos, apl
 - **Selección.** Es una intención: guardarla no instala nada. Fuera del asistente aparece marcada al consultar las aplicaciones.
 - `GET /api/v1/settings` devuelve nombre, zona y zonas disponibles. `POST` pide el cambio al [ejecutor](ejecutor.md#ajustes-del-equipo).
 
+## Versión de Confitura
+
+- `GET /api/v1/update` devuelve la versión instalada, si puede actualizarse, la última encontrada y cuándo se consultó.
+- `POST /api/v1/update/check` busca versiones y `POST /api/v1/update/install` instala la que se indique. Los dos crean un [trabajo del ejecutor](ejecutor.md#actualizar-confitura).
+- Al instalar, el panel se reinicia y las sesiones se pierden. Horizonte recarga la página, porque la versión nueva puede traer otra, y muestra el resultado al volver a entrar.
+
 ## Trabajos
 
 `GET /api/v1/jobs` devuelve los 50 últimos trabajos y `GET /api/v1/jobs/{id}` uno de ellos, con sesión. Responden 503 si el ejecutor no está disponible, sin afectar al resto del panel. Horizonte sigue el cambio en marcha y muestra el resultado del último.

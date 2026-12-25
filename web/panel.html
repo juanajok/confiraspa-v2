@@ -212,6 +212,19 @@
       <p role="status" id="trabajoApps"></p>
       <p id="avisoApps" role="alert"></p>
     </section>
+    <section class="almacen" id="confitura">
+      <h2>Versión de Confitura</h2>
+      <p>Las versiones nuevas se descargan de GitHub y se comprueba su firma antes de instalarlas.</p>
+      <button class="btn sec" id="consultarVersion">Ver versión</button>
+      <div id="datosVersion" hidden>
+        <div class="fichas"><dl id="versiones"></dl></div>
+        <p id="versionDetalle"></p>
+        <button class="btn sec" id="buscarVersion">Buscar actualizaciones</button>
+        <button class="btn pri" id="instalarVersion" hidden></button>
+      </div>
+      <p role="status" id="trabajoVersion"></p>
+      <p id="avisoVersion" role="alert"></p>
+    </section>
     <div id="guiaPie" hidden>
       <p id="avisoGuia" role="alert"></p>
       <button class="btn sec" id="anterior">Atrás</button>

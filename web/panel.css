@@ -81,7 +81,7 @@ details :is(th,td){border-bottom:1px solid var(--regla);padding:6px}
 :is(#formateo,#instalacion,#retirada,#planApps) .btn{margin-right:12px}
 :is(#retirada,#planApps) .btn{margin-top:12px}
 #formateoDisco{white-space:pre-line;font-family:var(--f-dato)}
-#resumenPlan,#trabajo,#trabajoApps,#trabajoAjustes,#instalacionDetalle,#instalacionAviso{white-space:pre-line}
+#resumenPlan,#trabajo,#trabajoApps,#trabajoAjustes,#trabajoVersion,#instalacionDetalle,#instalacionAviso{white-space:pre-line}
 /* Queda a la vista en cualquier punto de la sección, sea cual sea el botón pulsado. */
 :is(#avisoDiscos,#avisoApps,#avisoAjustes,#avisoGuia):not(:empty){position:sticky;bottom:12px;padding:14px;border:2px solid var(--aviso);background:var(--plano);color:var(--aviso)}
 #cambios{overflow-x:auto;padding:14px;border:1px solid var(--regla);background:var(--plano);font:500 13px/1.7 var(--f-dato)}

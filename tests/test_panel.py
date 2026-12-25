@@ -91,6 +91,18 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             await self.post("setup", **args)
         self.assertEqual((await self.post("setup", **args)).status, 429)
 
+    async def test_update(self):
+        self.assertEqual((await self.get("/api/v1/update")).status, 401)
+        for path in ("check", "install"):
+            self.assertEqual((await self.post("../update/" + path)).status, 401)
+        await self.post("setup", code=self.code, password=self.password)
+        answer = await (await self.get("/api/v1/update")).json()
+        self.assertEqual(set(answer), {"version", "enabled", "available", "size", "checked_at"})
+        request = {"request_id": str(uuid.uuid4())}
+        self.assertEqual((await self.post("../update/check", **request, version="1.0.0")).status, 400)
+        self.assertEqual((await self.post("../update/install", **request)).status, 400)
+        self.assertEqual((await self.post("../update/check", **request)).status, 503)
+
     async def test_wizard(self):
         for path in ("wizard", "settings"):
             self.assertEqual((await self.get("/api/v1/" + path)).status, 401)
