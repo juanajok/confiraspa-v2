@@ -70,7 +70,8 @@ details :is(th,td){border-bottom:1px solid var(--regla);padding:6px}
 .campos select{color:var(--tinta);font-family:inherit}
 #funciones,#formateo{padding-bottom:36px}
 #instalacionAviso{color:var(--aviso)}
-:is(#formateo,#instalacion) .btn{margin-right:12px}
+:is(#formateo,#instalacion,#retirada,#planApps) .btn{margin-right:12px}
+:is(#retirada,#planApps) .btn{margin-top:12px}
 #formateoDisco{white-space:pre-line;font-family:var(--f-dato)}
 #resumenPlan,#trabajo,#trabajoApps,#instalacionDetalle,#instalacionAviso{white-space:pre-line}
 /* Queda a la vista en cualquier punto de la sección, sea cual sea el botón pulsado. */

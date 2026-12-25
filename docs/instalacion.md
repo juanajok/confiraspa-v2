@@ -18,7 +18,7 @@ La simulación no comprueba el hardware, la red ni los permisos. Para instalar e
 sudo bash deploy/install.sh
 ```
 
-El script instala python3-aiohttp, OpenSSL, curl e iproute2 si hacen falta. Copia el panel a `/opt/confitura`, guarda el certificado y el resumen del código en `/etc/confitura` y habilita `confitura.service`. El panel usa la cuenta de sistema dedicada `confitura-panel`, sin inicio de sesión, para que D-Bus pueda identificarlo incluso en Raspberry Pi OS Lite. La cuenta de administración se guarda en `/var/lib/confitura/admin.sqlite` con un verificador scrypt. También instala `confitura-executor.service`, un proceso root separado que aplica los cambios autorizados. En esta versión gestiona los montajes de Biblioteca, Descargas y Copias, el formateo de discos y la instalación de Samba. Solo root y el panel pueden usar su socket, `/run/confitura-executor.sock`. Guarda el historial en `/var/lib/confitura-executor`. Con `sudo confitura trabajos` se consulta por SSH. [Diseño y límites](ejecutor.md).
+El script instala python3-aiohttp, OpenSSL, curl e iproute2 si hacen falta. Copia el panel a `/opt/confitura`, guarda el certificado y el resumen del código en `/etc/confitura` y habilita `confitura.service`. El panel usa la cuenta de sistema dedicada `confitura-panel`, sin inicio de sesión, para que D-Bus pueda identificarlo incluso en Raspberry Pi OS Lite. La cuenta de administración se guarda en `/var/lib/confitura/admin.sqlite` con un verificador scrypt. También instala `confitura-executor.service`, un proceso root separado que aplica los cambios autorizados. En esta versión gestiona los montajes de Biblioteca, Descargas y Copias, el formateo de discos y la instalación y gestión de Samba. Solo root y el panel pueden usar su socket, `/run/confitura-executor.sock`. Guarda el historial en `/var/lib/confitura-executor`. Con `sudo confitura trabajos` se consulta por SSH. [Diseño y límites](ejecutor.md).
 
 El script no ejecuta las etapas de Confiraspa ni modifica el cortafuegos.
 
@@ -132,9 +132,20 @@ sudo confitura instalar samba
 - Si Samba ya estaba instalado por otro medio, Confitura no lo modifica.
 - Los archivos que ya tenía el disco pueden quedar en solo lectura si pertenecen a otro usuario.
 - Si se desconecta el disco, Samba se detiene. Vuelve al [montarlo de nuevo](#asignar-los-discos).
-- Para cambiar el disco de Biblioteca, detén antes Samba con `sudo systemctl stop smbd`. Arranca otra vez al montar el nuevo.
+- Para cambiar el disco de Biblioteca, detén antes Samba e inícialo después.
 
-Detenerlo, actualizarlo o desinstalarlo desde el panel todavía no es posible. Para ver por qué ha fallado
+En «Ver qué hace falta», la ficha de Samba permite detenerlo, iniciarlo, actualizarlo y desinstalarlo. Por SSH
+
+```bash
+sudo confitura detener samba
+sudo confitura iniciar samba
+sudo confitura actualizar samba
+sudo confitura desinstalar samba
+```
+
+Si lo detienes, seguirá detenido al reiniciar. Al desinstalarlo se conservan tus archivos, la configuración y la cuenta. Puedes instalarlo otra vez con una contraseña nueva.
+
+Para ver por qué ha fallado
 
 ```bash
 sudo journalctl -u confitura-app.service -u smbd.service -n 50 --no-pager

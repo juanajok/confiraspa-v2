@@ -9,8 +9,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from confitura import __main__ as terminal
-from confitura.apps import (CONF, CONFIG, DEPENDENCY, DROPIN, ERRORS, INSTALL, MARK, PREVIOUS, RECOVERY, SHARE, STEPS,
-                            Install, Installer, in_use, preview, status, valid_password)
+from confitura.apps import (ACTIONS, CONF, CONFIG, DEPENDENCY, DROPIN, ERRORS, INSTALL, MARK, PREVIOUS, RECOVERY, SHARE, STEPS,
+                            Install, Installer, Manage, in_use, preview, running, status, valid_password)
 from confitura.apply import ERRORS as COMMON, RECOVERY as COMMON_RECOVERY
 from confitura.jobs import Failure
 
@@ -34,7 +34,9 @@ class World:
         self.fail, self.crash, self.calls = None, None, []
         self.debian_config = "[homes]\n"
         self.folder_ready, self.waits = False, []
+        self.version, self.mixed = 1, False  # mixed: bibliotecas de dos versiones.
         self.executor = Install(self.state, self.run, self.systemctl, self.disks, lambda _: CHOICE, self.root)
+        self.manager = Manage(self.state, self.run, self.systemctl, self.disks, lambda _: CHOICE, self.root)
 
     def disks(self):
         return [{"id": "serial:A", "volumes": [{"uuid": "u1", "mounts": [SHARE] if self.mounted else []}]}]
@@ -73,22 +75,45 @@ class World:
         self.active = self.enabled = True
         assert self.read(CONF) == CONFIG, "Samba arrancaría sin la configuración de Confitura"
 
+    def remove_package(self):
+        assert not self.active, "Se quitaría con Samba en marcha"
+        self.package = "absent"
+        (self.root / "usr/lib/systemd/system/smbd.service").unlink()
+
     def execute(self, *args, text=None):
+        assert "purge" not in args
         name = " ".join(a for a in args if not a.startswith("-o") and "=" not in a)
         self.calls.append((name, text))
         assert PASSWORD not in name
-        installing = "apt-get" in name and not re.search("update|--simulate|--download-only", name)
+        installing = "apt-get" in name and re.search(" samba$", name) and not re.search(
+            "--simulate|--download-only|--only-upgrade|-y remove", name)
+        if self.crash == "tras quitar" and "-y remove" in name:
+            self.remove_package()
+            raise Crash
         if self.crash and self.crash in name:
             self.crash = None
             if installing:
                 self.install_package()
                 self.package = "half-configured"
+            elif "--only-upgrade" in name and "--download-only" not in name:
+                self.mixed = True  # samba sigue instalado, con bibliotecas de dos versiones.
             raise Crash
         if self.fail and re.search(self.fail, name):
             return False
-        if name.endswith("dpkg --configure -a"):
+        if "--simulate" in name:
+            return not self.mixed
+        if name.endswith("--fix-broken --no-remove --no-install-recommends"):
+            self.mixed = False
+        elif name.endswith("--configure -a"):
             if self.package == "half-configured":
                 self.package = "installed"
+        elif "--only-upgrade" in name and "--download-only" not in name:
+            assert "--no-remove" in name
+            self.version += 1
+            self.place(CONF, self.debian_config)  # Peor caso: el paquete la sustituye.
+            self.active = True  # Y lo arranca.
+        elif "-y remove" in name:
+            self.remove_package()
         elif installing:
             assert args[-len(INSTALL):] == INSTALL
             self.install_package()
@@ -100,8 +125,10 @@ class World:
             self.active = self.enabled = False
         elif name.endswith("enable smbd.service"):
             self.enabled = True
-        elif name.endswith("restart smbd.service"):
+        elif re.search("(restart|start) smbd.service$", name):
             self.active = True
+        elif name.endswith("systemctl stop smbd.service"):
+            self.active = False
         elif "is-active" in name:
             return self.active
         return True
@@ -353,6 +380,168 @@ class AppTests(unittest.TestCase):
         self.assertEqual(self.world.executor.recover({"id": "job1"}), ("succeeded", None, "not_needed"))
         self.assertTrue(self.world.active)
 
+    def manage(self, action):
+        self.jobs += 1
+        params, summary = self.world.manager.parse({"app": "samba", "action": action})
+        self.assertEqual(summary, {"app": "samba", "action": action})
+        self.world.manager.run(params, self.steps.append, f"job{self.jobs}")
+
+    def assertManageFails(self, action, error, recovery):
+        with self.assertRaises(Failure) as caught:
+            self.manage(action)
+        self.assertEqual((caught.exception.error, caught.exception.recovery), (error, recovery))
+        self.assertIn(error, {**COMMON, **ERRORS})
+        self.assertIn(recovery, {**COMMON_RECOVERY, **RECOVERY})
+
+    def test_stop_and_start(self):
+        self.install()
+        for _ in range(2):  # Repetirlo no cambia nada.
+            self.manage("stop")
+            self.assertFalse(self.world.active or self.world.enabled)
+        self.assertEqual(running(self.world.root, lambda *_: False), False)
+        for _ in range(2):
+            self.manage("start")
+            self.assertTrue(self.world.active and self.world.enabled)
+        self.assertEqual(self.world.password, PASSWORD)
+        self.assertFalse((self.world.state / "app/journal.json").exists())
+
+    def test_update(self):
+        self.install()
+        self.manage("update")
+        self.assertEqual((self.world.version, self.world.read(CONF)), (2, CONFIG))
+        self.assertTrue(self.world.active)
+        self.manage("stop")
+        self.manage("update")
+        self.assertEqual((self.world.version, self.world.active, self.world.enabled), (3, False, False))
+
+    def test_remove_and_reinstall(self):
+        self.install()
+        self.world.place(SHARE[1:] + "/foto", "x")
+        self.manage("remove")
+        self.assertEqual((status(self.world.root), self.world.enabled), ("absent", False))
+        self.assertEqual((self.world.read(SHARE[1:] + "/foto"), self.world.read(CONF)), ("x", CONFIG))
+        self.assertIsNotNone(self.world.account)
+        self.assertManageFails("remove", "app_absent", "not_needed")
+        self.install("otra-clave-larga-7")
+        self.assertTrue(self.world.active)
+        self.assertEqual((self.world.password, self.world.read(SHARE[1:] + "/foto")), ("otra-clave-larga-7", "x"))
+
+    def test_manage_foreign(self):
+        self.world.package, self.world.active = "installed", True
+        self.world.place("usr/lib/systemd/system/smbd.service", "")
+        self.world.place(CONF, "[publico]\n")
+        self.assertIsNone(running(self.world.root, lambda *_: True))
+        for action in ACTIONS:
+            self.assertManageFails(action, "app_foreign", "not_needed")
+        self.assertEqual((self.world.calls, self.world.active), ([], True))
+
+    def test_manage_failures(self):
+        for action, change, error, recovery, active in (
+                ("start", {"mounted": False}, "disk_missing", "not_needed", False),
+                ("start", {"fail": "systemctl start smbd"}, "start_failed", "repeat", False),
+                ("stop", {"fail": "disable --now smbd"}, "stop_failed", "manual", True),
+                ("update", {"space": 1}, "no_space", "not_needed", True),
+                ("update", {"fail": "Error|update$"}, "update_unavailable", "not_needed", True),
+                ("update", {"fail": "--download-only"}, "download_failed", "not_needed", True),
+                ("update", {"fail": "-y install --only-upgrade"}, "update_failed", "running", True),
+                ("remove", {"fail": "dpkg --simulate"}, "remove_blocked", "not_needed", True),
+                ("remove", {"fail": "-y remove"}, "remove_failed", "repeat", False)):
+            with self.subTest(action=action, error=error):
+                self.reset()
+                self.install()
+                if action == "start":
+                    self.manage("stop")
+                vars(self.world).update(change)
+                self.assertManageFails(action, error, recovery)
+                self.assertEqual((self.world.active, self.world.read(CONF)), (active, CONFIG))
+
+    def test_manage_interrupted(self):
+        for action, where, expected, active in (
+                ("stop", "disable --now", ("failed", "interrupted", "repeat"), False),
+                ("start", "systemctl start smbd", ("failed", "interrupted", "repeat"), False),
+                ("update", "--download-only", ("failed", "interrupted", "not_needed"), True),
+                ("update", "-y install --only-upgrade", ("failed", "interrupted", "running"), True),
+                ("remove", "-y remove", ("failed", "interrupted", "repeat"), False),
+                ("remove", "tras quitar", ("succeeded", None, "not_needed"), False)):
+            with self.subTest(action=action, where=where):
+                self.reset()
+                self.install()
+                if action == "start":
+                    self.manage("stop")
+                self.world.crash = where
+                with (patch.object(self.world.manager, "_repair", side_effect=Crash), self.assertRaises(Crash)):
+                    self.world.manager.run({"app": "samba", "action": action}, self.steps.append, "cut")
+                self.world.crash = None
+                self.assertEqual(self.world.manager.recover({"id": "cut"}), expected)
+                self.assertEqual(self.world.active, active)
+
+    def test_update_repairs_mixed_libraries(self):
+        """Se cortó entre dos bibliotecas y ni la recuperación pudo terminarlo."""
+        self.install()
+        self.world.mixed = True
+        self.world.fail = "--fix-broken --no-remove --no-install-recommends$"
+        self.assertManageFails("update", "packages_unavailable", "not_needed")
+        self.world.fail = None
+        self.manage("update")
+        self.assertEqual((self.world.mixed, self.world.active), (False, True))
+
+    def test_update_that_cannot_be_completed(self):
+        self.install()
+        self.world.fail = "-y install --only-upgrade|--no-install-recommends$"
+        self.assertManageFails("update", "update_failed", "manual")
+
+    def test_update_waits_for_another_apt(self):
+        self.install()
+        world = self.world
+        world.fail = "update$"
+
+        class Waits(list):
+            def append(self, seconds):
+                super().append(seconds)
+                world.fail = None
+
+        world.waits = waits = Waits()
+        self.manage("update")
+        self.assertEqual((world.version, waits), (2, [10]))
+
+    def cut(self, action, where):
+        self.world.crash = where
+        with (patch.object(self.world.manager, "_repair", side_effect=Crash), self.assertRaises(Crash)):
+            self.world.manager.run({"app": "samba", "action": action}, self.steps.append, "cut")
+        self.world.crash = None
+
+    def test_update_cut_with_a_late_disk(self):
+        self.install()
+        self.cut("update", "-y install --only-upgrade")
+        self.world.mounted = self.world.active = False
+        self.assertEqual(self.world.manager.recover({"id": "cut"}), ("failed", "interrupted", "disk"))
+        self.assertTrue(self.world.enabled)
+
+    def test_remove_cut_while_deleting(self):
+        self.install()
+        self.cut("remove", "-y remove")
+        self.world.package = "half-installed"
+        self.assertEqual(self.world.manager.recover({"id": "cut"}), ("succeeded", None, "not_needed"))
+        self.assertEqual(self.world.package, "absent")
+
+    def test_journal_of_another_job(self):
+        """El diario de un trabajo anterior no decide cómo recuperar otro."""
+        self.install()
+        self.manage("stop")
+        self.world.fail = "systemctl start smbd"
+        self.assertManageFails("start", "start_failed", "repeat")
+        self.world.fail = None
+        self.assertTrue((self.world.state / "app/journal.json").exists())
+        self.world.active = self.world.enabled = True  # Lo arregla por SSH.
+        self.assertEqual(self.world.manager.recover({"id": "otro"}), ("failed", "interrupted", "not_needed"))
+        self.assertTrue(self.world.active and self.world.enabled)
+
+    def test_manage_parse(self):
+        for bad in ({}, {"app": "samba"}, {"app": "plex", "action": "stop"}, {"app": "samba", "action": "purge"},
+                    {"app": "samba", "action": ["stop"]}, {"app": "samba", "action": "stop", "x": 1}):
+            with self.assertRaises(ValueError):
+                self.world.manager.parse(bad)
+
     def test_unit_without_request(self):
         self.world.unit().main()
         self.assertEqual(self.world.calls, [])
@@ -403,7 +592,24 @@ class AppTests(unittest.TestCase):
             self.assertIn(expected, text)
         failed = {"state": "failed", "error": "start_failed", "recovery": "repeat"}
         code, text, _ = run([PASSWORD] * 2, [{}, {"job": failed}])
-        self.assertRegex(text, "no arranca.*repetir la instalación")
+        self.assertRegex(text, "no arranca.*repetir la operación")
+
+    def test_terminal_manage(self):
+        def run(command, current="managed", typed="s", answer=({"job": {"state": "succeeded"}},)):
+            with (patch.object(terminal.apps, "status", lambda root=None: current),
+                  patch("builtins.input", lambda _: typed),
+                  patch.object(terminal, "call", side_effect=[{}, *answer]) as called,
+                  redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err):
+                code = terminal.main([command, "samba"])
+            return code, out.getvalue() + err.getvalue(), [c[0][:2] for c in called.call_args_list[1:]]
+
+        for command, action in terminal.MANAGE.items():
+            code, text, sent = run(command)
+            self.assertEqual((code, sent), (0, [("app.manage", {"app": "samba", "action": action})]))
+            self.assertIn(terminal.DONE[action], text)
+            self.assertEqual(run(command, "absent")[::2], (1, []))
+            self.assertEqual(run(command, "foreign")[::2], (1, []))
+        self.assertEqual(run("desinstalar", typed="n")[::2], (0, []))
 
 
 if __name__ == "__main__":

@@ -96,7 +96,7 @@ El panel, la terminal y el compilador de Forge leen el mismo [catálogo](../forg
 
 - `GET /api/v1/catalog` devuelve categorías, perfiles y aplicaciones, con las que ya están instaladas.
 - `POST /api/v1/catalog/plan` recibe `{"apps": ["sonarr"], "backup": false}`. Devuelve la selección efectiva, los discos necesarios y su estado, las credenciales que faltarían y las aplicaciones instaladas que quedan fuera de la selección, que se conservan. Un identificador desconocido responde 400. **No instala nada ni guarda la selección.** Cada aplicación lleva `status`: `absent`, `managed` si la instaló Confitura o `foreign` si se instaló por otro medio.
-- `POST /api/v1/apps/plan` y `POST /api/v1/apps/install` revisan e instalan una aplicación. Por ahora solo Samba. [Diseño y límites](ejecutor.md#instalar-samba).
+- `POST /api/v1/apps/plan` y `POST /api/v1/apps/install` revisan e instalan una aplicación. `POST /api/v1/apps/manage` la inicia, detiene, actualiza o desinstala. Por ahora solo Samba. [Diseño y límites](ejecutor.md#instalar-samba).
 
 Todas requieren sesión. El catálogo nombra las credenciales, sin pedirlas ni devolver sus valores. Solo `apps/install` recibe una contraseña, que no se guarda en Confitura.
 

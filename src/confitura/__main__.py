@@ -133,6 +133,33 @@ def install(options):
                   apps.ERRORS, {**RECOVERY, **apps.RECOVERY})
 
 
+DONE = {"start": "Samba está en marcha.",
+        "stop": "Samba está detenido y seguirá así al reiniciar. Para volver a usarlo: sudo confitura iniciar samba",
+        "update": "Samba está actualizado.",
+        "remove": "Samba está desinstalado. Tus archivos, la configuración y la cuenta familia se conservan."}
+MANAGE = {"iniciar": "start", "detener": "stop", "actualizar": "update", "desinstalar": "remove"}
+
+
+def manage(options):
+    call("job.list")  # Comprueba el permiso antes de preguntar nada.
+    action = MANAGE[options.command]
+    current = apps.status()
+    if current != "managed":
+        return warn(apps.ERRORS["app_absent" if current == "absent" else "app_foreign"])
+    if action == "remove":
+        print("Se desinstalará Samba. Tus archivos, la configuración y la cuenta familia se conservan.")
+        try:
+            if input("¿Continuar? [s/N] ").strip().lower() not in ("s", "si", "sí"):
+                print("No se ha cambiado nada.")
+                return 0
+        except EOFError:
+            return warn("\nNo se ha cambiado nada.")
+    if action in ("update", "remove"):
+        print("Puede tardar varios minutos.")
+    answer = call("app.manage", {"app": options.app, "action": action}, str(uuid.uuid4()))
+    return finish(answer, DONE[action], apps.ERRORS, {**RECOVERY, **apps.RECOVERY})
+
+
 def applications(options):
     """Solo lee: no hace falta permiso de administración."""
     if not options.apps and not options.copias:
@@ -243,6 +270,10 @@ def main(arguments=None):
     command = commands.add_parser("instalar", help="instala una aplicación o cambia su contraseña",
                                   description="Pide la contraseña de las carpetas compartidas.")
     command.add_argument("app", choices=list(apps.APPS), help="por ahora, solo samba")
+    for name, text in (("iniciar", "inicia una aplicación detenida"), ("detener", "la detiene, también al reiniciar"),
+                       ("actualizar", "instala su última versión"),
+                       ("desinstalar", "la quita y conserva tus archivos y su configuración")):
+        commands.add_parser(name, help=text).add_argument("app", choices=list(apps.APPS), help="por ahora, solo samba")
     options = parser.parse_args(arguments)
     if options.command == "aplicaciones" and not set(options.apps) <= set(catalog.APPS):
         parser.error("aplicación desconocida. Consulta confitura aplicaciones")
@@ -252,6 +283,7 @@ def main(arguments=None):
     try:
         return {"trabajos": lambda options: show_jobs(), "montajes": mounts,
                 "formatear": format_disk, "aplicaciones": applications, "instalar": install,
+                **dict.fromkeys(MANAGE, manage),
                 "restablecer": lambda options: restore_access()}[options.command](options)
     except PermissionError:
         return warn("Hace falta permiso de administración. Usa sudo confitura " + options.command)

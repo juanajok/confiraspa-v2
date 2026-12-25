@@ -53,7 +53,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
     async def get(self, path):
         return await self.client.get(self.url + path, ssl=self.client_tls)
 
-    async def post(self, action, origin=None, **data):
+    async def post(self, action, /, origin=None, **data):
         return await self.client.post(self.url + "/api/v1/auth/" + action, json=data,
                                       ssl=self.client_tls, headers={"Origin": origin or self.url,
                                                                   "X-Confitura": "1"})
@@ -191,6 +191,24 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             # No sirve para adivinar la contraseña del panel.
             answers = [(await self.post("../apps/install", **body)).status for _ in range(8)]
         self.assertEqual(answers[-1], 429)
+
+    async def test_manage(self):
+        body = {"app": "samba", "action": "stop", "request_id": str(uuid.uuid4())}
+        self.assertEqual((await self.post("../apps/manage", **body)).status, 401)
+        await self.post("setup", code=self.code, password=self.password)
+        sent = []
+
+        def call(operation, data, request_id, path):
+            sent.append((operation, data, request_id))
+            return {"error": "invalid"} if data["action"] == "purge" else {"job": {"id": "x"}}
+
+        with patch("confitura.server.call", call):
+            self.assertEqual((await self.post("../apps/manage", origin="https://otro.local", **body)).status, 403)
+            self.assertEqual((await self.post("../apps/manage", app="samba")).status, 400)
+            self.assertEqual(sent, [])
+            self.assertEqual((await self.post("../apps/manage", **body)).status, 202)
+            self.assertEqual(sent, [("app.manage", {"app": "samba", "action": "stop"}, body["request_id"])])
+            self.assertEqual((await self.post("../apps/manage", **{**body, "action": "purge"})).status, 400)
 
     async def test_format(self):
         await self.post("setup", code=self.code, password=self.password)

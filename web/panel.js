@@ -382,7 +382,8 @@ function clearFormat() {
 
 const appSteps = {check: 'Revisando el disco', download: 'Descargando los paquetes', install: 'Instalando los paquetes',
   configure: 'Creando la cuenta y la configuración', start: 'Arrancando', verify: 'Comprobando que responde',
-  restore: 'Deshaciendo los cambios'};
+  restore: 'Recuperando el estado', stop: 'Deteniendo', update: 'Instalando la nueva versión',
+  remove: 'Quitando los paquetes'};
 const appFailures = {
   plan_changed: 'El disco o Samba han cambiado desde la vista previa. Vuelve a empezar.',
   app_foreign: 'Samba ya está instalado por otro medio. Confitura no lo modifica.',
@@ -398,23 +399,37 @@ const appFailures = {
   folder_failed: 'No se ha podido preparar la carpeta Biblioteca.',
   start_failed: 'Samba no arranca.',
   save_failed: 'No se ha podido guardar la petición.',
-  interrupted: 'La instalación se interrumpió, por ejemplo por un corte de luz.'};
+  app_absent: 'Samba no está instalado.',
+  stop_failed: 'Samba no se detiene.',
+  update_unavailable: 'No se han podido consultar las actualizaciones. Revisa la conexión a Internet. Si el equipo se está actualizando, espera a que termine.',
+  update_failed: 'La actualización de los paquetes no ha terminado.',
+  remove_blocked: 'Otro programa instalado necesita Samba. Desinstálalo antes.',
+  remove_failed: 'No se ha podido desinstalar.',
+  interrupted: 'Se interrumpió, por ejemplo por un corte de luz.'};
 const appRecoveries = {not_needed: 'No se ha cambiado nada.', restored: 'Se ha recuperado el estado anterior.',
-  repeat: 'Samba ha quedado detenido. Puedes repetir la instalación.',
+  repeat: 'Samba ha quedado detenido. Puedes repetir la operación.',
+  running: 'Samba sigue en marcha.',
+  disk: 'Samba volverá a arrancar cuando se monte el disco de Biblioteca.',
   password: 'Samba sigue en marcha, pero la contraseña puede ser ya la nueva. Repite el cambio.',
   manual: 'Hay que revisarlo por SSH: sudo journalctl -u confitura-app.service -n 50'};
+const appActionsDone = {
+  start: ['Iniciando Samba', 'Samba está en marcha', ''],
+  stop: ['Deteniendo Samba', 'Samba está detenido', '\nSeguirá así al reiniciar, hasta que lo inicies.'],
+  update: ['Actualizando Samba', 'Samba está actualizado', ''],
+  remove: ['Desinstalando Samba', 'Samba está desinstalado', '\nTus archivos, la configuración y la cuenta se conservan.']};
 const isAppJob = job => job.operation.startsWith('app.');
 
 function showAppJob(job) {
   notice('', ui.avisoApps);
   const when = job.finished_at && new Date(job.finished_at * 1000).toLocaleString('es');
   const host = location.hostname;
-  if (jobId) ui.trabajoApps.textContent = 'Instalando Samba · ' + (appSteps[job.step] || 'Empezando') +
-    '…\nPuede tardar varios minutos. No apagues la Raspberry.';
-  else if (job.state === 'succeeded') ui.trabajoApps.textContent = 'Samba está listo · ' + when +
+  const [doing, done, detail] = appActionsDone[job.summary?.action] || ['Instalando Samba', 'Samba está listo',
     '\nEn Windows abre \\\\' + host + '\\Biblioteca y en Mac smb://' + host + '/Biblioteca' +
-    '\nEl usuario es familia, con la contraseña que has elegido.';
-  else ui.trabajoApps.textContent = 'La última instalación ha fallado · ' + when +
+    '\nEl usuario es familia, con la contraseña que has elegido.'];
+  if (jobId) ui.trabajoApps.textContent = doing + ' · ' + (appSteps[job.step] || 'Empezando') +
+    '…\nPuede tardar varios minutos. No apagues la Raspberry.';
+  else if (job.state === 'succeeded') ui.trabajoApps.textContent = done + ' · ' + when + detail;
+  else ui.trabajoApps.textContent = doing + ': ha fallado · ' + when +
     '\n' + (appFailures[job.error] || 'Error interno.') + '\n' + appRecoveries[job.recovery];
 }
 
@@ -636,16 +651,18 @@ let profileBoxes = new Map();
 let localCopy = null;
 
 let installing = null;
+let managing = null;
 let installButtons = [];
 
 function clearInstall() {
   installing = null;
-  ui.instalacion.hidden = true;
+  ui.instalacion.hidden = ui.retirada.hidden = true;
   ui.claveApp.value = ui.repetirApp.value = '';
 }
 
 function clearAppPlan() {
   clearInstall();
+  managing = null;
   installButtons = [];
   ui.resumenApps.textContent = '';
   ui.planApps.hidden = true;
@@ -786,6 +803,15 @@ async function installApp() {
   await watchJob(job);
 }
 
+// Repetir la misma acción tras un corte de red devuelve el mismo trabajo.
+async function manageApp(app, action) {
+  if (managing?.app !== app || managing.action !== action) managing = {app, action, request_id: crypto.randomUUID()};
+  const {job} = await api('apps/manage', managing);
+  managing = null;
+  clearInstall();
+  await watchJob(job);
+}
+
 const roleStates = {ready: 'Asignado', missing: 'Sin asignar. Elígelo en «Almacenamiento»',
   disconnected: 'Asignado, pero no está conectado', unknown: 'No se han podido consultar los discos'};
 
@@ -822,13 +848,34 @@ async function previewApps() {
     const list = card(app.name);
     if (app.status === 'foreign') row(list, 'Gestión', 'Instalada por otro medio. Confitura no la modifica');
     else if (app.status) {
-      const button = document.createElement('button');
-      button.className = 'btn sec';
-      button.type = 'button';
-      button.textContent = app.status === 'managed' ? 'Repetir o cambiar contraseña…' : 'Instalar ' + app.name + '…';
-      button.onclick = () => run(() => previewInstall(app.id), 'revisarInstalacion');
-      installButtons.push(button);
-      ui.planApps.lastElementChild.append(button);
+      const section = ui.planApps.lastElementChild;
+      const add = (text, action) => {
+        const button = document.createElement('button');
+        button.className = 'btn sec';
+        button.type = 'button';
+        button.textContent = text;
+        button.onclick = action;
+        installButtons.push(button);
+        section.append(button);
+      };
+      const manage = action => () => run(() => manageApp(app.id, action), 'gestionar');
+      const managed = app.status === 'managed';
+      if (managed) {
+        row(list, 'Estado', app.running ? 'En marcha' : 'Detenida');
+        add(app.running ? 'Detener' : 'Iniciar', manage(app.running ? 'stop' : 'start'));
+        add('Actualizar', manage('update'));
+      }
+      add(managed ? 'Repetir o cambiar contraseña…' : 'Instalar ' + app.name + '…',
+        () => run(() => previewInstall(app.id), 'revisarInstalacion'));
+      if (managed) {
+        add('Desinstalar…', () => {
+          clearInstall();
+          notice('', ui.avisoApps);
+          ui.retirada.hidden = false;
+          ui.desinstalar.onclick = manage('remove');
+          ui.cancelarRetirada.focus();
+        });
+      }
     }
     row(list, 'Cambio', app.installed ? 'Ninguno. Ya está instalada' : 'Se instalaría desde ' + app.source);
     if (app.note) row(list, 'Ten en cuenta', app.note);
@@ -848,13 +895,14 @@ async function start() {
 }
 
 const diskActions = ['discos', 'previsualizar', 'aplicar', 'revisarFormateo', 'formatear'];
-const appActions = ['catalogo', 'revisarApps', 'revisarInstalacion', 'instalar'];
+const appActions = ['catalogo', 'revisarApps', 'revisarInstalacion', 'instalar', 'gestionar'];
 // Cambios en curso: solo se puede salir.
-const exclusive = ['aplicar', 'formatear', 'instalar'];
+const exclusive = ['aplicar', 'formatear', 'instalar', 'gestionar'];
 
 function lockButtons(value) {
   for (const id of ['cancelarFormateo', 'previsualizar', 'consultarDiscos', 'actualizar',
-    'consultarCatalogo', 'revisarApps', 'instalarApp', 'cancelarInstalacion']) ui[id].disabled = value;
+    'consultarCatalogo', 'revisarApps', 'instalarApp', 'cancelarInstalacion',
+    'desinstalar', 'cancelarRetirada']) ui[id].disabled = value;
   for (const button of installButtons) button.disabled = value;
   for (const button of formatButtons) button.disabled = value;
 }
@@ -888,6 +936,11 @@ function explain(kind, status) {
     if (status === 422) return 'Elige otra contraseña: es demasiado fácil o es la misma que la de Confitura. No se ha cambiado nada.';
     if (status === 429) return 'Demasiados intentos. Espera un minuto y vuelve a probar.';
     return (status ? 'La Raspberry no ha confirmado la instalación.' : 'Se ha perdido la conexión al enviar la instalación.') +
+      ' Puedes volver a pulsar el botón: no se hará dos veces.';
+  }
+  if (kind === 'gestionar' && managing) {
+    if (status === 409) return 'Hay otro cambio o una instalación en curso. No se ha cambiado nada.';
+    return (status ? 'La Raspberry no ha confirmado el cambio.' : 'Se ha perdido la conexión al enviar el cambio.') +
       ' Puedes volver a pulsar el botón: no se hará dos veces.';
   }
   if (exclusive.includes(kind) && jobId) return 'No se ha podido comprobar cómo va el cambio. Se volverá a intentar solo.';
@@ -1019,6 +1072,10 @@ ui.instalacion.onsubmit = event => {
   return run(installApp, 'instalar');
 };
 ui.cancelarInstalacion.onclick = () => {
+  clearInstall();
+  notice('', ui.avisoApps);
+};
+ui.cancelarRetirada.onclick = () => {
   clearInstall();
   notice('', ui.avisoApps);
 };
