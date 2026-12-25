@@ -23,19 +23,22 @@ OLD, NEW, BROKEN, CUT = ("0.1.0-beta." + n for n in ("1", "2", "3", "4"))
 class GitHub(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?")[0]
-        name = path.rsplit("/", 1)[1]
+        # Solo se responde con los archivos publicados, nunca con rutas de la petición.
+        file = next((file for file in WWW.iterdir() if path.endswith("/" + file.name)), None)
         if path == "/repos" + REPOSITORY:
             body = json.dumps([{"tag_name": "v1.1.0", "draft": False, "assets": []}, *(
                 {"tag_name": "confitura-v" + package.name[10:-7], "draft": False, "assets": [
-                    {"name": file.name, "size": file.stat().st_size} for file in (package, Path(f"{package}.sig"))]}
+                    {"name": asset.name, "size": asset.stat().st_size} for asset in (package, Path(f"{package}.sig"))]}
                 for package in WWW.glob("*.tar.gz"))]).encode()
+        elif not file:
+            return self.send_error(404)
         elif path.startswith(REPOSITORY + "/download/confitura-v"):
             self.send_response(302)  # GitHub también redirige a otro servidor.
-            self.send_header("Location", "https://github.com/archivos/" + name)
+            self.send_header("Location", "https://github.com/archivos/" + file.name)
             self.end_headers()
             return
         else:
-            body = (WWW / name).read_bytes()
+            body = file.read_bytes()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -47,6 +50,7 @@ class GitHub(BaseHTTPRequestHandler):
 
 def serve():
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(LAB / "github.crt", LAB / "github.key")
     server = HTTPServer(("127.0.0.1", 443), GitHub)
     server.socket = context.wrap_socket(server.socket, server_side=True)
