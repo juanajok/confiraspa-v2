@@ -421,7 +421,8 @@ def check_named():
     hosts = Path("/etc/hosts")
     assert hosts.read_text().count(NAME) == 1 and "raspberrypi" not in hosts.read_text(), hosts.read_text()
     assert hosts.stat().st_mode & 0o777 == 0o644 and hosts.stat().st_uid == 0
-    assert "127.0.1.1" in subprocess.check_output(["getent", "ahostsv4", NAME], text=True)
+    # ahostsv4 no sirve: descarta IPv4 cuando solo está la interfaz de bucle, como aquí.
+    assert "127.0.1.1" in subprocess.check_output(["getent", "hosts", NAME], text=True)
     assert os.uname().nodename == NAME == json.loads(call("/api/v1/system"))["hostname"]
     assert os.readlink("/etc/localtime").endswith("/" + ZONE)
     assert {key: value for key, value in json.loads(call("/api/v1/settings")).items() if key != "zones"} == {

@@ -11,7 +11,7 @@ bash lab/prepare.sh
 bash lab/matrix.sh pi3-1 pi4-1 pi5-4
 ```
 
-Usa `bash lab/matrix.sh` para recorrer la matriz completa en serie. Cada arranque tiene un límite de 50 minutos. La emulación por software puede tardar varios minutos por perfil. Tras modificar Confitura vuelve a incorporar los archivos a la imagen antes de repetir las pruebas.
+Usa `bash lab/matrix.sh` para recorrer la matriz completa en serie. Cada arranque tiene un límite de 90 minutos. La emulación por software puede tardar varios minutos por perfil. Tras modificar Confitura vuelve a incorporar los archivos a la imagen antes de repetir las pruebas.
 
 ```bash
 bash lab/build.sh
