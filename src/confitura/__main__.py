@@ -10,7 +10,7 @@ import sys
 import time
 import uuid
 
-from . import account, apps, catalog, formatting, settings
+from . import account, apps, catalog, formatting, settings, update
 from .apply import ERRORS, RECOVERY
 from .client import call
 from .mounts import NAMES, ROLES, SHARED, annotate, assigned, plan
@@ -56,14 +56,20 @@ def show_mounts(disks, current):
     return 0
 
 
-def finish(answer, done, errors, recovery=RECOVERY):
-    """Espera al trabajo y muestra el resultado."""
+def finish(answer, done, errors, recovery=RECOVERY, patience=0):
+    """Espera al trabajo y muestra el resultado. patience son los segundos que puede no responder."""
     if answer.get("error") == "busy":
         return warn("Hay otro trabajo o una instalación en curso. No se ha cambiado nada.")
-    job = answer["job"]
+    job, silent = answer["job"], 0
     while job["state"] == "running":
         time.sleep(1)
-        job = call("job.get", {"id": job["id"]})["job"]
+        try:
+            job = call("job.get", {"id": job["id"]})["job"]
+            silent = 0
+        except (OSError, ValueError):
+            silent += 1
+            if silent > patience:
+                raise
     if job["state"] == "succeeded":
         print(done)
         return 0
@@ -141,6 +147,8 @@ MANAGE = {"iniciar": "start", "detener": "stop", "actualizar": "update", "desins
 
 
 def manage(options):
+    if options.app == "confitura":
+        return update_confitura()
     call("job.list")  # Comprueba el permiso antes de preguntar nada.
     action = MANAGE[options.command]
     current = apps.status()
@@ -158,6 +166,41 @@ def manage(options):
         print("Puede tardar varios minutos.")
     answer = call("app.manage", {"app": options.app, "action": action}, str(uuid.uuid4()))
     return finish(answer, DONE[action], apps.ERRORS, {**RECOVERY, **apps.RECOVERY})
+
+
+def show_version(options):
+    """Solo lee: no hace falta permiso de administración."""
+    current = update.describe()
+    print("Confitura", current["version"] or "sin datos")
+    if current["available"]:
+        print(f"Hay una versión nueva: {current['available']}. Instálala con sudo confitura actualizar confitura")
+    return 0
+
+
+def update_confitura():
+    call("job.list")  # Comprueba el permiso antes de preguntar nada.
+    current = update.describe()
+    if not current["enabled"]:
+        return warn(update.ERRORS["no_key"])
+    print("Consultando las versiones publicadas en GitHub.")
+    code = finish(call("update.check", {}, str(uuid.uuid4())), "Consulta terminada.", update.ERRORS, update.RECOVERY)
+    if code:
+        return code
+    current = update.describe()
+    if not current["available"]:
+        print(f"Confitura {current['version']} es la última versión.")
+        return 0
+    print(f"Se actualizará de {current['version']} a {current['available']}. "
+          "El panel dejará de responder un momento y habrá que volver a entrar.")
+    print("Tus ajustes, discos y aplicaciones no cambian. Si algo falla, vuelve la versión anterior.")
+    try:
+        if input("¿Continuar? [s/N] ").strip().lower() not in ("s", "si", "sí"):
+            print("No se ha cambiado nada.")
+            return 0
+    except EOFError:
+        return warn("\nNo se ha cambiado nada.")
+    answer = call("update.install", {"version": current["available"]}, str(uuid.uuid4()))
+    return finish(answer, f"Confitura {current['available']} está en marcha.", update.ERRORS, update.RECOVERY, 1800)
 
 
 def applications(options):
@@ -291,10 +334,13 @@ def main(arguments=None):
     command = commands.add_parser("instalar", help="instala una aplicación o cambia su contraseña",
                                   description="Pide la contraseña de las carpetas compartidas.")
     command.add_argument("app", choices=list(apps.APPS), help="por ahora, solo samba")
+    commands.add_parser("version", help="muestra la versión de Confitura")
     for name, text in (("iniciar", "inicia una aplicación detenida"), ("detener", "la detiene, también al reiniciar"),
                        ("actualizar", "instala su última versión"),
                        ("desinstalar", "la quita y conserva tus archivos y su configuración")):
-        commands.add_parser(name, help=text).add_argument("app", choices=list(apps.APPS), help="por ahora, solo samba")
+        own = ["confitura"] if name == "actualizar" else []
+        commands.add_parser(name, help=text).add_argument(
+            "app", choices=[*apps.APPS, *own], help="samba o confitura" if own else "por ahora, solo samba")
     options = parser.parse_args(arguments)
     if options.command == "aplicaciones" and not set(options.apps) <= set(catalog.APPS):
         parser.error("aplicación desconocida. Consulta confitura aplicaciones")
@@ -304,7 +350,7 @@ def main(arguments=None):
     try:
         return {"trabajos": lambda options: show_jobs(), "montajes": mounts,
                 "formatear": format_disk, "aplicaciones": applications, "instalar": install,
-                "ajustes": change_settings,
+                "ajustes": change_settings, "version": show_version,
                 **dict.fromkeys(MANAGE, manage),
                 "restablecer": lambda options: restore_access()}[options.command](options)
     except PermissionError:
