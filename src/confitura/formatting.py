@@ -90,7 +90,9 @@ def preview(name, disks, now=time.time):
 
 def store(path, data):
     temporary = path.with_suffix(".tmp")
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # SECURITY: en el disco de Copias, un enlace con este nombre llevaría la escritura a otro archivo.
+    temporary.unlink(missing_ok=True)
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "w") as stream:
         json.dump(data, stream)
         stream.flush()

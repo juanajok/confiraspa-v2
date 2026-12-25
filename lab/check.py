@@ -5,6 +5,7 @@ import os
 import re
 import secrets
 import ssl
+import socket
 import subprocess
 import sys
 import time
@@ -441,8 +442,12 @@ def check_backup(roles):
     print("LAB_BACKUP unit and executor killed")
     job = follow(backup("run"))
     assert outcome(job) == ("succeeded", None, "not_needed"), job
+    # Con un límite de dos queda además la primera del día. La segunda sobra tras la cuarta.
+    job = follow(backup("run"))
+    assert outcome(job) == ("succeeded", None, "not_needed"), job
     copies = json.loads(call("/api/v1/backup"))["copies"]
-    assert len(copies) == 2 and first["id"] not in [copy["id"] for copy in copies], copies
+    ids = [copy["id"] for copy in copies]
+    assert (first["id"] in ids and second not in ids or second[:8] != first["id"][:8]) and len(ids) == 3, ids
     listed = subprocess.check_output(["/usr/local/bin/confitura", "copias"], text=True)
     assert copies[0]["id"] in listed and "comprobada" in listed, listed
     job = follow(backup("configure", enabled=False, keep=2))
@@ -704,6 +709,19 @@ if stage == "setup" and "systemd.unit=lab-confitura.service" in Path("/proc/cmdl
 print("LAB_HARDWARE", data["model"], data["kernel"], data["temperature_c"])
 print("LAB_OK", stage, data["memory"]["total_bytes"] // 1024, "KiB")
 if stage == "repeat":
+    # Un equipo que abre conexiones sin pedir nada no deja fuera a los demás.
+    idle = []
+    for _ in range(300):
+        conn = socket.socket()
+        conn.bind(("127.0.0.2", 0))
+        conn.connect(("127.0.0.1", 8443))
+        idle.append(conn)
+    call("/api/v1/system")
+    pid = subprocess.check_output(["systemctl", "show", "-p", "MainPID", "--value", "confitura.service"], text=True).strip()
+    assert len(os.listdir(f"/proc/{pid}/fd")) < 100
+    for conn in idle:
+        conn.close()
+    print("LAB_PORT idle connections limited")
     # Con la contraseña olvidada, root obtiene un código nuevo. La cuenta y las sesiones anteriores dejan de valer.
     reset = ["/usr/local/bin/confitura", "restablecer"]
     assert "No se ha cambiado nada" in subprocess.run(reset, input="n\n", capture_output=True, text=True).stdout

@@ -22,7 +22,7 @@ from pathlib import Path
 from .apply import command
 from .formatting import execute, store
 from .jobs import Failure, Operation
-from .mounts import NAMES, ROLES, assigned
+from .mounts import BINDS, NAMES, ROLES, SHARED, assigned
 from .storage import inventory
 from .system import unit_installed
 
@@ -75,6 +75,13 @@ CONFIG = f"""{MARK}
    directory mask = 2775
    veto files = /lost+found/
 """
+# SECURITY: un enlace dentro del volumen compartido haría que el montaje mostrara otra carpeta del
+# equipo, como /etc. Se comprueba en cada arranque, antes de tocar permisos y de compartir nada.
+SOURCE_CHECK = f"""root=$$(findmnt -nro FSROOT -M {SHARE}); \
+case $$(findmnt -snro SOURCE -M {SHARE}) in \
+/*) [ "$$root" = {BINDS[SHARE][len(SHARED):]} ] && \
+[ "$$(findmnt -nro MAJ:MIN -M {SHARE})" = "$$(findmnt -nro MAJ:MIN -M {SHARED})" ] ;; \
+*) [ "$$root" = / ] ;; esac"""
 # Sin disco no arranca y al desconectarlo se detiene: nada se escribe en la SD. Si está
 # habilitado, arranca también al montar el disco: systemd no lo reintenta si este llega tarde.
 DEPENDENCY = f"""{MARK}
@@ -85,6 +92,7 @@ After=media-Biblioteca.mount
 AssertPathIsMountPoint={SHARE}
 
 [Service]
+ExecStartPre=/bin/sh -c '{SOURCE_CHECK}'
 # Un disco recién asignado es de root y nadie podría escribir. Con «-», un fallo queda en
 # el registro sin impedir el arranque: al instalar el paquete el grupo todavía no existe.
 ExecStartPre=-/usr/bin/chgrp {GROUP} {SHARE}
@@ -127,6 +135,20 @@ def status(root=Path("/")):
             return "managed" if stream.readline().rstrip("\n") == MARK else "foreign"
     except OSError:
         return "foreign"
+
+
+def refresh(root=Path("/")):
+    """La llama el instalador: un Samba ya instalado recibe la unidad de esta versión."""
+    path = root / DROPIN
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        return
+    if text.startswith(MARK) and text != DEPENDENCY:
+        temporary = path.with_suffix(".tmp")  # systemd solo lee los .conf.
+        temporary.write_text(DEPENDENCY)
+        temporary.chmod(0o644)
+        os.replace(temporary, path)
 
 
 def running(root=Path("/"), command=command):

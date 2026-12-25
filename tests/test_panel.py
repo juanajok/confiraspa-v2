@@ -1,6 +1,7 @@
 """Prueba HTTPS sobre loopback, sin root ni estado de producción."""
 import asyncio
 import hashlib
+import io
 import os
 import secrets
 import socket
@@ -12,7 +13,7 @@ import threading
 import time
 import unittest
 import uuid
-from contextlib import closing
+from contextlib import closing, redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
@@ -20,7 +21,8 @@ from aiohttp import ClientSession, CookieJar, TCPConnector, web
 
 from confitura.executor import Executor
 from confitura.jobs import Operation
-from confitura.server import COOKIE, create_app, local_peer
+from confitura import server
+from confitura.server import COOKIE, Listener, create_app, local_peer
 
 
 class PanelTests(unittest.IsolatedAsyncioTestCase):
@@ -196,8 +198,132 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             for peer in ("127.0.0.4", "127.0.0.5"):
                 for _ in range(8):
                     self.assertEqual(await attempt(peer, "incorrecta-larga"), 401)
-        # El límite total acota el coste aunque cambie la dirección.
-        self.assertEqual(await attempt("127.0.0.3", self.password), 429)
+                self.assertEqual(await attempt(peer, "incorrecta-larga"), 429)
+        # El límite total acota el coste aunque cambie la dirección, sin dejar fuera a quien ya entró.
+        self.assertEqual(await attempt("127.0.0.6", self.password), 429)
+        self.assertEqual(await attempt("127.0.0.3", self.password), 200)
+
+    async def test_reset(self):
+        """El panel aplica una vez el restablecimiento, aunque la base de datos esté manipulada."""
+        await self.post("setup", code=self.code, password=self.password)
+        progress = {"step": "revision", "apps": ["samba"], "backup": True, "done": False}
+        await self.post("../wizard", **progress)
+        db = self.state / "admin.sqlite"
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute("CREATE TRIGGER vuelve AFTER DELETE ON owner BEGIN INSERT INTO owner VALUES (1, 'x', 'x'); END")
+        self.pair["reset"] = "uno"
+        await self.runner.cleanup()
+        await self.start()
+        self.assertTrue((await (await self.get("/api/v1/auth/session")).json())["setup"])
+        self.assertEqual((await self.post("setup", code=self.code, password=self.password)).status, 200)
+        self.assertEqual(await (await self.get("/api/v1/wizard")).json(), progress)
+        # Otro arranque con el mismo código no quita la cuenta nueva.
+        await self.runner.cleanup()
+        await self.start()
+        self.assertEqual((await self.post("login", password=self.password)).status, 200)
+        await self.runner.cleanup()
+
+        def folder():
+            db.unlink()
+            db.mkdir()
+            (db / "x").touch()
+            db.chmod(0)
+
+        def nested():
+            with closing(sqlite3.connect(db)) as conn, conn:
+                conn.execute("UPDATE wizard SET data = ?", ("[" * 100000,))
+
+        def endless():
+            with closing(sqlite3.connect(db)) as conn, conn:
+                conn.execute("DROP TABLE wizard")
+                conn.execute("CREATE VIEW wizard AS WITH RECURSIVE n(data) AS (SELECT 1 UNION ALL SELECT data + 1 FROM n)"
+                             " SELECT data FROM n WHERE data < 0")
+
+        def huge():
+            with closing(sqlite3.connect(db)) as conn, conn:
+                conn.execute("DROP TABLE wizard")
+                conn.execute("CREATE VIEW wizard AS SELECT hex(zeroblob(100000000)) AS data")
+
+        (self.state / "stopped-services").write_text("smbd.service\n")
+        for number, damage in enumerate((huge, lambda: db.write_bytes(b"no es una base de datos" * 100), folder, nested, endless,
+                                         lambda: os.mkfifo(self.state / "admin.sqlite-wal"))):
+            damage()
+            self.pair["reset"] = f"dos-{number}"
+            with redirect_stderr(io.StringIO()):
+                await self.start()
+            self.assertTrue((await (await self.get("/api/v1/auth/session")).json())["setup"])
+            self.assertEqual((self.state / "stopped-services").read_text(), "smbd.service\n")
+            await self.runner.cleanup()
+            for path in self.state.glob("descartado-*"):
+                path.chmod(0o700)
+
+    async def test_connections(self):
+        """Conexiones que no piden nada: ni agotan el panel ni se quedan abiertas."""
+        assets = Path(__file__).resolve().parents[1] / "web"
+        with patch.object(server, "REQUEST_SECONDS", 2), patch.object(server, "CONNECTIONS", 40):
+            port = Listener(0, "127.0.0.1")
+            app = create_app(self.state, assets, self.pair, self.state / "executor.sock", port)
+            serving = asyncio.create_task(server.serve(app, port, self.tls))
+            await asyncio.sleep(0.2)
+            address = port.getsockname()
+            url = f"https://127.0.0.1:{address[1]}"
+            idle = []
+            try:
+                for _ in range(server.PEER_CONNECTIONS + 5):
+                    idle.append(await asyncio.open_connection(*address, local_addr=("127.0.0.2", 0)))
+                await asyncio.sleep(0.2)
+                self.assertEqual(sum(ip == "127.0.0.2" for ip, _ in port.connections), server.PEER_CONNECTIONS)
+                async with self.client.get(url + "/", ssl=self.client_tls) as answer:
+                    self.assertEqual(answer.status, 200)
+                # Saludo TLS completo y petición a medias: sin cabeceras, y sin el cuerpo.
+                head = (f"POST /api/v1/auth/login HTTP/1.1\r\nHost: 127.0.0.1:{address[1]}\r\nOrigin: {url}\r\n"
+                        "X-Confitura: 1\r\nContent-Type: application/json\r\nContent-Length: 50\r\n\r\n{")
+                partial = []
+                for text in ("", "GET / HTTP/1.1\r\n", head):
+                    reader, writer = await asyncio.open_connection(*address, ssl=self.client_tls)
+                    writer.write(text.encode())
+                    partial.append((reader, writer))
+                answers = [await asyncio.wait_for(reader.read(), 8) for reader, _ in partial]
+                self.assertEqual(answers[:2], [b"", b""])
+                self.assertIn(answers[2].split(b"\r\n")[0], (b"", b"HTTP/1.1 408 Request Timeout"))
+                for reader, _ in idle[:server.PEER_CONNECTIONS]:
+                    self.assertEqual(await asyncio.wait_for(reader.read(), 8), b"")
+                # Un cliente que encadena peticiones sin leer las respuestas.
+                reader, writer = await asyncio.open_connection(*address, ssl=self.client_tls)
+                partial.append((reader, writer))
+                writer.write(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n" * 100000)
+                try:
+                    received = await asyncio.wait_for(reader.read(), 8)
+                except ConnectionError:
+                    received = b""
+                self.assertLessEqual(received.count(b"HTTP/1.1 200"), 1)
+                # Varias direcciones llenan el cupo de desconocidos: el último desplaza al que más espera.
+                for peer in ("127.0.0.3", "127.0.0.4", "127.0.0.5"):
+                    for _ in range(20):
+                        idle.append(await asyncio.open_connection(*address, local_addr=(peer, 0)))
+                await asyncio.sleep(0.2)
+                self.assertLessEqual(sum(ip != "127.0.0.1" for ip, _ in port.connections), 40)
+                # Tampoco protege su sitio quien anuncia un cuerpo y no lo envía.
+                for peer in ("127.0.0.6", "127.0.0.7"):
+                    for _ in range(20):
+                        reader, writer = await asyncio.open_connection(*address, ssl=self.client_tls, local_addr=(peer, 0),
+                                                                       server_hostname="127.0.0.1")
+                        writer.write(head.encode())
+                        idle.append((reader, writer))
+                for source in ("127.0.0.1", "127.0.0.9"):
+                    async with ClientSession(connector=TCPConnector(local_addr=(source, 0))) as client:
+                        async with client.get(url + "/", ssl=self.client_tls) as answer:
+                            self.assertEqual(answer.status, 200)
+                # Un cuerpo comprimido no se expande.
+                async with self.client.post(url + "/api/v1/auth/login", data=b"{}", ssl=self.client_tls, headers={
+                        "Origin": url, "X-Confitura": "1", "Content-Type": "application/json",
+                        "Content-Encoding": "gzip"}, skip_auto_headers=()) as answer:
+                    self.assertIn(answer.status, (400, 409))
+            finally:
+                for _, writer in idle + partial:
+                    writer.close()
+                serving.cancel()
+                await asyncio.gather(serving, return_exceptions=True)
 
     async def test_catalog(self):
         await self.post("setup", code=self.code, password=self.password)

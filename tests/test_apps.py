@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from confitura import __main__ as terminal
-from confitura.apps import (ACTIONS, CONF, CONFIG, DEPENDENCY, DROPIN, ERRORS, INSTALL, MARK, PREVIOUS, RECOVERY, SHARE, STEPS,
+from confitura.apps import (refresh, ACTIONS, CONF, CONFIG, DEPENDENCY, DROPIN, ERRORS, INSTALL, MARK, PREVIOUS, RECOVERY, SHARE, STEPS,
                             Install, Installer, Manage, in_use, preview, running, status, valid_password)
 from confitura.apply import ERRORS as COMMON, RECOVERY as COMMON_RECOVERY
 from confitura.jobs import Failure
@@ -177,6 +177,18 @@ class AppTests(unittest.TestCase):
         self.assertLessEqual(set(self.steps), set(STEPS))
         self.assertFalse((world.state / "app/journal.json").exists())
         self.assertNoSecret()
+
+    def test_refresh(self):
+        """Al instalar Confitura, un Samba anterior recibe la unidad nueva. Una ajena no se toca."""
+        refresh(self.world.root)
+        self.assertIsNone(self.world.read(DROPIN))
+        self.install()
+        path = self.world.root / DROPIN
+        for before, after in ((MARK + "\n[Unit]\n", DEPENDENCY), ("[Unit]\n", "[Unit]\n")):
+            path.write_text(before)
+            refresh(self.world.root)
+            self.assertEqual(path.read_text(), after)
+        self.assertEqual([p.name for p in path.parent.iterdir()], [path.name])
 
     def test_configuration(self):
         for line in ("map to guest = Never", "restrict anonymous = 2", "valid users = familia", "usershare max shares = 0"):

@@ -1,5 +1,6 @@
 """Actualiza Confitura en el invitado con un GitHub simulado. Solo existe en la imagen de ensayo."""
 import json
+import os
 import shutil
 import ssl
 import subprocess
@@ -16,6 +17,7 @@ LINE = "127.0.0.1 api.github.com github.com # ensayo\n"
 REPOSITORY = "/juanajok/confiraspa-v2/releases"
 FOLDER = Path("/opt/confitura/confitura")
 VERSION = FOLDER / "VERSION"
+TIMER = "confitura-backup-daily.timer"
 BASE = Path("/var/lib/confitura-update")
 OLD, NEW, BROKEN, CUT = ("0.1.0-beta." + n for n in ("1", "2", "3", "4"))
 
@@ -116,6 +118,21 @@ class Updates:
         left = {path.name for path in BASE.iterdir()} - {"available.json", "recover.py"}
         assert not left and not list(Path("/etc/systemd/system").glob("**/confitura-recover.service")), left
 
+    @staticmethod
+    def timer():
+        subprocess.run(["systemctl", "is-active", "--quiet", TIMER], check=True)
+
+    @staticmethod
+    def locks():
+        """Desde el arranque los bloqueos son de root y otro usuario no puede sustituirlos ni abrirlos."""
+        for name in ("confitura", "confiraspa"):
+            path = f"/run/lock/{name}_install.lock"
+            info = os.lstat(path)
+            assert (info.st_uid, info.st_mode & 0o7777) == (0, 0o600) and not os.path.islink(path), info
+            for action in (["ln", "-sfn", "/x", path], ["flock", "-n", path, "true"], ["rm", "-f", path]):
+                assert subprocess.run(["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", *action],
+                                      stderr=subprocess.DEVNULL).returncode, action
+
     def same(self, before):
         """La cuenta, la sesión nueva y los datos del panel siguen ahí."""
         self.login()
@@ -128,6 +145,9 @@ class Updates:
     def run(self):
         self.start()
         before = self.state()
+        self.locks()
+        # Como si la copia diaria estuviera activada. Debe seguir en marcha después de cada cambio.
+        subprocess.run(["systemctl", "enable", "--now", TIMER], check=True, stderr=subprocess.DEVNULL)
         assert VERSION.read_text().strip() == OLD
         self.publish(NEW)
         signature = WWW / f"confitura-{NEW}.tar.gz.sig"
@@ -148,6 +168,7 @@ class Updates:
         assert VERSION.read_text().strip() == NEW
         self.same(before)
         self.clean()
+        self.timer()
         assert NEW in subprocess.check_output(["/usr/local/bin/confitura", "version"], text=True)
         assert self.wait(self.request("install", version=OLD)) == ("failed", "not_newer", "not_needed")
         print("LAB_UPDATE installed", flush=True)
@@ -167,6 +188,7 @@ class Updates:
         assert VERSION.read_text().strip() == NEW and not Path("/etc/systemd/system/confitura-nueva.service").exists()
         self.same(before)
         self.clean()
+        self.timer()
         print("LAB_UPDATE broken version restored", flush=True)
         self.stop()
 
@@ -196,6 +218,8 @@ class Updates:
         assert job["operation"] == "update.install", job
         assert self.wait(job["id"]) == ("failed", "interrupted", "restored"), job
         self.clean()
+        self.timer()
+        self.locks()
         print("LAB_UPDATE power cut restored", flush=True)
         self.rescue()
 

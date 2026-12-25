@@ -139,7 +139,14 @@ class Executor:
     def _recover(self, interrupted):
         held = []
         try:
-            held = self._lock(wait=True)
+            try:
+                held = self._lock(wait=True)
+            except OSError as error:
+                # Sin exclusión no se toca nada, pero el trabajo no puede quedar en marcha para siempre.
+                _log("Bloqueo no disponible", error)
+                for job in interrupted:
+                    self.jobs.finish(job["id"], "failed", "interrupted", "manual")
+                return
             for job in interrupted:
                 try:
                     result = self.operations[job["operation"]].recover(job)

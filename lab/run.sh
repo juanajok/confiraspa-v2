@@ -15,7 +15,7 @@ mode=${2:-completo}
 umask 077
 exec 8>base.lock
 flock -n -s 8 || { echo 'Se está preparando la imagen.' >&2; exit 1; }
-for file in deploy/{install.sh,confitura,confitura.service,confitura-executor.service,confitura-executor.socket,confitura-format.service,confitura-app.service,confitura-backup.service,confitura-backup-daily.service,confitura-backup-daily.timer,confitura-update.service,package.sh} src/confitura/{__init__,__main__,account,apps,backup,catalog,client,executor,formatting,jobs,mounts,release,server,settings,storage,system,update,wizard,apply}.py src/confitura/VERSION web/{panel.html,panel.css,panel.js,horizonte.css} forge/catalog.json; do
+for file in deploy/{install.sh,confitura,confitura.service,confitura-executor.service,confitura-executor.socket,confitura-format.service,confitura-app.service,confitura-backup.service,confitura-backup-daily.service,confitura-backup-daily.timer,confitura-update.service,confitura.conf,package.sh} src/confitura/{__init__,__main__,account,apps,backup,catalog,client,executor,formatting,jobs,mounts,release,server,settings,storage,system,update,wizard,apply}.py src/confitura/VERSION web/{panel.html,panel.css,panel.js,horizonte.css} forge/catalog.json; do
     if ! cmp -s "$repo/$file" "payload/$file"; then
         echo "La imagen no contiene la versión actual de $file. Ejecuta bash lab/build.sh." >&2
         exit 1

@@ -2,10 +2,9 @@
 import fcntl
 import io
 import json
-import sqlite3
 import subprocess
 import unittest
-from contextlib import closing, redirect_stderr, redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -21,12 +20,8 @@ class AccountTests(unittest.TestCase):
         self.dir = Path(directory.name)
         (self.dir / "managed").touch()
         (self.dir / "san").write_text("IP:127.0.0.1,IP:192.168.1.40\n")
-        self.db = self.dir / "admin.sqlite"
-        with closing(sqlite3.connect(self.db)) as conn, conn:
-            conn.execute("CREATE TABLE owner (id INTEGER)")
-            conn.execute("INSERT INTO owner VALUES (1)")
         self.calls = []
-        values = {"CONFIG": self.dir, "DATABASE": self.db, "LOCK": str(self.dir / "lock"), "ready": lambda: True}
+        values = {"CONFIG": self.dir, "LOCK": str(self.dir / "lock"), "ready": lambda: True}
         for name, value in values.items():
             self.patch(patch.object(account, name, value))
         self.patch(patch.object(account.subprocess, "run", lambda args, check: self.calls.append(args[1])))
@@ -42,9 +37,11 @@ class AccountTests(unittest.TestCase):
             status = terminal.main(["restablecer"])
         return status, out.getvalue(), err.getvalue()
 
-    def owners(self):
-        with closing(sqlite3.connect(self.db)) as conn:
-            return conn.execute("SELECT count(*) FROM owner").fetchone()[0]
+    def pair(self):
+        try:
+            return json.loads((self.dir / "pair.json").read_text())
+        except FileNotFoundError:
+            return None
 
     def test_code(self):
         path = self.dir / "pair.json"
@@ -66,14 +63,17 @@ class AccountTests(unittest.TestCase):
     def test_reset(self):
         status, out, _ = self.run_reset()
         self.assertEqual(status, 0)
-        self.assertEqual((self.calls, self.owners()), (["stop", "start"], 0))
+        self.assertEqual(self.calls, ["restart"])
         self.assertIn("https://192.168.1.40:8443/", out)
         code = out.split("minutos: ")[1]
-        self.assertEqual(account.digest(code), json.loads((self.dir / "pair.json").read_text())["digest"])
-        # Repetirlo, incluso sin base de datos, no crea un archivo a nombre de root.
-        self.db.unlink()
+        first = self.pair()
+        self.assertEqual(account.digest(code), first["digest"])
+        # Cada restablecimiento es distinto: el panel lo aplica una vez.
         self.assertEqual(self.run_reset()[0], 0)
-        self.assertFalse(self.db.exists())
+        self.assertNotEqual(first["reset"], self.pair()["reset"])
+        # Un código de alta corriente no quita la cuenta.
+        account.issue(self.dir / "pair.json")
+        self.assertIsNone(self.pair()["reset"])
 
     def test_nothing_changes(self):
         self.assertEqual(self.run_reset("n")[0], 0)
@@ -86,16 +86,15 @@ class AccountTests(unittest.TestCase):
             status, _, err = self.run_reset()
             self.assertEqual(status, 1)
             self.assertIn("sudo confitura restablecer", err)
-        self.assertEqual((self.calls, self.owners()), ([], 1))
+        self.assertEqual((self.calls, self.pair()), ([], None))
 
     def test_failures(self):
-        # Si no se puede guardar el código, la cuenta sigue y el panel vuelve a arrancar.
+        # Si no se puede guardar el código, el panel ni se detiene.
         with patch.object(account, "issue", side_effect=OSError):
             self.assertEqual(self.run_reset()[0], 1)
-        self.assertEqual((self.calls, self.owners()), (["stop", "start"], 1))
+        self.assertEqual((self.calls, self.pair()), ([], None))
         with patch.object(account.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "systemctl")):
             self.assertEqual(self.run_reset()[0], 1)
-        self.assertEqual(self.owners(), 1)
         with patch.object(account, "ready", lambda: False):
             status, out, err = self.run_reset()
         self.assertEqual(status, 1)

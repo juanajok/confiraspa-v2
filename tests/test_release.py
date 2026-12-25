@@ -190,6 +190,42 @@ class ReleaseTests(unittest.TestCase):
         # Repetirla no vuelve a instalar.
         self.assertEqual(self.ask(), ("failed", "not_newer", "not_needed"))
 
+    def test_daily_copy(self):
+        """El temporizador vuelve a quedar en marcha y la copia que espera turno no se detiene."""
+        units = self.root / release.UNITS
+        for name in ("confitura-backup-daily.timer", "confitura-backup-daily.service"):
+            (units / name).write_text("copias")
+        everything = self.active | {"confitura-backup-daily.timer", "confitura-backup-daily.service"}
+        self.active = set(everything) - {"confitura-backup-daily.service"}
+        self.assertEqual(self.ask(), ("done", None, "not_needed"))
+        self.assertIn("confitura-backup-daily.timer", self.active)
+        self.assertFalse([call for call in self.calls if "stop" in call and "confitura-backup-daily.service" in call])
+
+    def test_panel_folder(self):
+        """Lo que deje un panel comprometido en su carpeta no impide actualizar."""
+        folder = self.root / "var/lib/confitura"
+        os.mkfifo(folder / "admin.sqlite-journal")
+        (folder / "admin.sqlite-x").mkdir()
+        (folder / "admin.sqlite-wal").symlink_to("/etc/passwd")
+        self.assertEqual(self.ask(), ("done", None, "not_needed"))
+        self.assertTrue((folder / "admin.sqlite-x").is_dir())
+
+    def test_lock_unavailable(self):
+        """Sin poder abrir el bloqueo, la recuperación no deja los servicios parados."""
+        self.faults = {"cut"}
+        with self.assertRaises(KeyboardInterrupt):
+            self.ask()
+        self.active = set(SERVICES)
+        lock = self.root / release.LOCKS[0]
+        lock.unlink()
+        lock.symlink_to("/x")
+        with self.assertRaises(OSError):
+            self.recover()
+        self.assertEqual(self.active, SERVICES)
+        lock.unlink()
+        self.recover()
+        self.assertEqual(self.tree_state(), self.before)
+
     def test_rejected(self):
         """Nada de esto llega a detener Confitura."""
         bad = self.root / "run/bad"

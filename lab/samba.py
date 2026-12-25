@@ -219,6 +219,18 @@ class Samba:
         subprocess.run(["systemctl", "start", "media-Biblioteca.mount"], check=True)
         self.returns()
         print("LAB_SAMBA follows its disk")
+        # Si el montaje muestra otra carpeta del equipo, ni se comparte ni cambian sus permisos.
+        before = os.stat("/etc")
+        subprocess.run(["systemctl", "stop", "smbd.service"], check=True)
+        subprocess.run(["mount", "--bind", "/etc", LIBRARY], check=True)
+        assert subprocess.run(["systemctl", "start", "smbd.service"], stderr=subprocess.DEVNULL).returncode
+        after = os.stat("/etc")
+        assert (after.st_gid, after.st_mode) == (before.st_gid, before.st_mode) and not self.active()
+        subprocess.run(["umount", LIBRARY], check=True)
+        subprocess.run(["systemctl", "reset-failed", "smbd.service"], check=True)
+        subprocess.run(["systemctl", "start", "smbd.service"], check=True)
+        self.returns()
+        print("LAB_SAMBA foreign folder rejected")
 
     def password(self):
         old = SECRET.read_text()
