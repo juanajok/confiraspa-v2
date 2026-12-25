@@ -5,8 +5,11 @@ import hashlib
 import json
 import os
 import secrets
+import signal
+import socket
 import sqlite3
 import ssl
+import sys
 import time
 from collections import deque
 from contextlib import closing
@@ -27,10 +30,15 @@ from .system import snapshot
 NETWORKS = tuple(map(ip_network, ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 COOKIE = "__Host-confitura"
 LIFETIME = 12 * 3600
-# SECURITY: intentos fallidos por minuto. El límite por dirección evita que un
-# equipo bloquee a los demás; el total acota el coste de scrypt (128 MiB por intento).
+# SECURITY: intentos fallidos por minuto. El total acota el coste de scrypt (128 MiB por
+# intento) y solo cuenta las direcciones desconocidas: un equipo puede usar varias, y no debe
+# bloquear a quien ya ha entrado.
 PEER_ATTEMPTS = 8
 TOTAL_ATTEMPTS = 24
+# SECURITY: sin estos límites, un equipo de la red agota los descriptores y la memoria sin entrar.
+CONNECTIONS = 128
+PEER_CONNECTIONS = 32
+REQUEST_SECONDS = 15
 
 
 def derive(password, salt):
@@ -42,6 +50,47 @@ def local_peer(address):
     return bool(address) and any(ip_address(address) in net for net in NETWORKS)
 
 
+class Listener(socket.socket):
+    """Puerto del panel. Limita las conexiones antes de TLS y cierra las que no completan una petición."""
+
+    def __init__(self, port, host="0.0.0.0"):
+        super().__init__(socket.AF_INET, socket.SOCK_STREAM)
+        self.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.bind((host, port))
+        self.connections = {}  # Por dirección y puerto: [socket, desde cuándo espera, atendiendo].
+
+    def accept(self):
+        conn, peer = super().accept()
+        self.connections = {key: value for key, value in self.connections.items() if value[0].fileno() != -1}
+        if (not local_peer(peer[0]) or len(self.connections) >= CONNECTIONS
+                or sum(address == peer[0] for address, _ in self.connections) >= PEER_CONNECTIONS):
+            conn.close()
+            raise BlockingIOError  # Para asyncio, no había ninguna conexión pendiente.
+        self.connections[peer] = [conn, time.monotonic(), False]
+        return conn, peer
+
+    @web.middleware
+    async def track(self, request, handler):
+        entry = self.connections.get(request.transport and request.transport.get_extra_info("peername"))
+        if not entry:
+            return await handler(request)
+        entry[2] = True
+        try:
+            return await handler(request)
+        finally:
+            entry[1:] = time.monotonic(), False
+
+    async def expire(self):
+        while True:
+            await asyncio.sleep(REQUEST_SECONDS / 5)
+            for conn, since, busy in list(self.connections.values()):
+                if not busy and time.monotonic() - since > REQUEST_SECONDS:
+                    try:
+                        conn.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass  # Ya se había cerrado.
+
+
 @web.middleware
 async def protect(request, handler):
     if not local_peer(request.remote):
@@ -51,6 +100,10 @@ async def protect(request, handler):
                 or request.headers.get("X-Confitura") != "1"
                 or request.content_type != "application/json"):
             raise web.HTTPForbidden()
+        try:
+            await asyncio.wait_for(request.read(), REQUEST_SECONDS)
+        except asyncio.TimeoutError:
+            raise web.HTTPRequestTimeout()
     response = await handler(request)
     response.headers.update({
         "Cache-Control": "no-store",
@@ -60,9 +113,36 @@ async def protect(request, handler):
     return response
 
 
-def create_app(state, assets, pairing, executor=SOCKET):
-    app = web.Application(middlewares=[protect], client_max_size=4096)
+def forget_owner(db, reset):
+    """Aplica una vez el restablecimiento que pide root. Conserva el avance del asistente."""
+    progress = None
+    try:
+        with closing(sqlite3.connect(db)) as conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS applied (reset TEXT)")
+            if conn.execute("SELECT 1 FROM applied WHERE reset = ?", (reset,)).fetchone():
+                return
+            wizard.prepare(conn)
+            if conn.execute("SELECT 1 FROM wizard").fetchone():
+                progress = wizard.parse(wizard.load(conn))
+    except (sqlite3.Error, ValueError, KeyError, TypeError):
+        pass  # Una base de datos dañada también se sustituye.
+    # SECURITY: se crea otra. En la anterior, quien hubiera controlado el panel podría haber
+    # dejado un disparador que devolviera la cuenta.
+    for suffix in ("-journal", "-wal", "-shm", ""):
+        db.with_name(db.name + suffix).unlink(missing_ok=True)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("CREATE TABLE applied (reset TEXT)")
+        conn.execute("INSERT INTO applied VALUES (?)", (reset,))
+        wizard.prepare(conn)
+        if progress:
+            wizard.save(conn, progress)
+
+
+def create_app(state, assets, pairing, executor=SOCKET, middlewares=()):
+    app = web.Application(middlewares=[*middlewares, protect], client_max_size=4096)
     db = state / "admin.sqlite"
+    if pairing.get("reset"):
+        forget_owner(db, pairing["reset"])
     with closing(sqlite3.connect(db)) as conn:
         conn.execute("CREATE TABLE IF NOT EXISTS owner (id INTEGER PRIMARY KEY CHECK(id=1), salt BLOB, verifier BLOB)")
         wizard.prepare(conn)
@@ -73,6 +153,7 @@ def create_app(state, assets, pairing, executor=SOCKET):
 
     sessions = {}
     attempts = deque()
+    trusted = deque(maxlen=16)  # Direcciones que han entrado desde que arrancó el panel.
     lock = asyncio.Lock()
 
     def authenticated(request):
@@ -85,14 +166,14 @@ def create_app(state, assets, pairing, executor=SOCKET):
     async def session(request):
         return web.json_response({"setup": owner is None, "authenticated": authenticated(request)})
 
-    def limit_attempts(remote):
+    def limit_attempts(who, shared=False):
         now = time.monotonic()
         while attempts and attempts[0][0] <= now - 60:
             attempts.popleft()
-        if (len(attempts) >= TOTAL_ATTEMPTS
-                or sum(peer == remote for _, peer in attempts) >= PEER_ATTEMPTS):
+        if (shared and sum(other for _, _, other in attempts) >= TOTAL_ATTEMPTS
+                or sum(peer == who for _, peer, _ in attempts) >= PEER_ATTEMPTS):
             raise web.HTTPTooManyRequests()
-        attempts.append((now, remote))
+        attempts.append((now, who, shared))
 
     async def login(request):
         nonlocal owner
@@ -116,7 +197,8 @@ def create_app(state, assets, pairing, executor=SOCKET):
             # Solo al crearla: una cuenta anterior a esta regla debe poder entrar.
             if enrolling and weak(password):
                 raise web.HTTPUnprocessableEntity()
-            limit_attempts(request.remote)
+            # El alta no gasta el total: scrypt solo se calcula con el código correcto.
+            limit_attempts(request.remote, shared=not enrolling and request.remote not in trusted)
             if enrolling:
                 if time.time() >= pairing["expires"]:
                     raise web.HTTPGone()
@@ -133,8 +215,11 @@ def create_app(state, assets, pairing, executor=SOCKET):
             else:
                 verifier = await asyncio.to_thread(derive, password, owner[0])
                 if not secrets.compare_digest(verifier, owner[1]):
+                    print("Contraseña incorrecta desde", request.remote, file=sys.stderr, flush=True)
                     raise web.HTTPUnauthorized()
             attempts.pop()
+            if request.remote not in trusted:
+                trusted.append(request.remote)
             token = secrets.token_urlsafe(32)
             sessions.pop(request.cookies.get(COOKIE), None)
             if len(sessions) >= 16:
@@ -267,7 +352,7 @@ def create_app(state, assets, pairing, executor=SOCKET):
         # quien lo leyera podría entrar en el panel. Cada comprobación cuenta como intento
         # de acceso: si no, serviría para adivinar la contraseña del panel.
         async with lock:
-            limit_attempts(request.remote)
+            limit_attempts(request.cookies[COOKIE])
             if secrets.compare_digest(await asyncio.to_thread(derive, password, owner[0]), owner[1]):
                 raise web.HTTPUnprocessableEntity()
         return await submit("app.install", data)
@@ -357,7 +442,7 @@ def create_app(state, assets, pairing, executor=SOCKET):
         if not isinstance(password, str) or not 12 <= len(password) <= 256:
             raise web.HTTPForbidden()
         async with lock:
-            limit_attempts(request.remote)
+            limit_attempts(request.cookies[COOKIE])
             try:
                 verifier = await asyncio.to_thread(derive, password, owner[0])
             except UnicodeError:
@@ -431,10 +516,30 @@ def create_app(state, assets, pairing, executor=SOCKET):
     return app
 
 
+async def serve(app, listener, context):
+    # Horizonte no envía nada comprimido. Descomprimir antes de comprobar la sesión permitiría
+    # agotar la memoria con una petición pequeña.
+    runner = web.AppRunner(app, access_log=None, keepalive_timeout=10, auto_decompress=False)
+    await runner.setup()
+    loop = asyncio.get_running_loop()
+    stop = asyncio.Event()
+    for name in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(name, stop.set)
+    server = await loop.create_server(runner.server, sock=listener, ssl=context, ssl_handshake_timeout=10)
+    expiring = asyncio.create_task(listener.expire())
+    try:
+        await stop.wait()
+    finally:
+        expiring.cancel()
+        server.close()
+        await runner.cleanup()
+
+
 if __name__ == "__main__":
     credentials = Path(os.environ["CREDENTIALS_DIRECTORY"])
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(credentials / "cert", credentials / "key")
+    port = Listener(8443)
     application = create_app(Path(os.environ["STATE_DIRECTORY"]), Path("web"),
-                             json.loads((credentials / "pair").read_text()))
-    web.run_app(application, host="0.0.0.0", port=8443, ssl_context=context, access_log=None)
+                             json.loads((credentials / "pair").read_text()), middlewares=[port.track])
+    asyncio.run(serve(application, port, context))

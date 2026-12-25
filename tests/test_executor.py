@@ -185,6 +185,19 @@ class ExecutorTests(unittest.TestCase):
         self.locks[0].unlink()
         self.assertIn("job", self.request())
 
+    def test_recovery_without_lock(self):
+        """Si el bloqueo no se puede abrir, el trabajo interrumpido termina y no queda en marcha."""
+        jobs = Jobs(self.dir / "jobs.sqlite")
+        job = jobs.create(str(uuid.uuid4()), "test.run", "panel", {})
+        self.locks[0].unlink(missing_ok=True)
+        self.locks[0].symlink_to("/x")
+        with redirect_stderr(io.StringIO()):
+            self.executor.recover()
+            with self.executor.busy:
+                pass
+        self.assertEqual({k: jobs.get(job["id"])[k] for k in ("state", "error", "recovery")},
+                         {"state": "failed", "error": "interrupted", "recovery": "manual"})
+
     def test_interrupted_jobs(self):
         jobs = Jobs(self.dir / "jobs.sqlite")
         created = [jobs.create(str(uuid.uuid4()), name, "panel", {"mode": mode})["id"]

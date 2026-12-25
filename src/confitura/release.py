@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tarfile
@@ -34,11 +35,17 @@ RECOVER = "confitura-recover.service"
 # Lo que se guarda y se devuelve: programa, configuración, unidades y bases de datos. No
 # incluye los discos ni las aplicaciones, que la actualización no toca.
 TRACKED = ("opt/confitura", "etc/confitura", "usr/local/bin/confitura", UNITS + "/confitura*",
-           UNITS + "/*.wants/confitura*", "var/lib/confitura/admin.sqlite*",
+           UNITS + "/*.wants/confitura*", "etc/tmpfiles.d/confitura.conf",
            "var/lib/confitura-executor/jobs.sqlite*")
+# SECURITY: esta carpeta la controla el panel. Solo se copian estos nombres, si son archivos normales
+# y de tamaño razonable: otra cosa impediría actualizar o llenaría la tarjeta.
+PANEL = tuple("var/lib/confitura/admin.sqlite" + suffix for suffix in ("", "-journal", "-wal", "-shm"))
+PANEL_SIZE = 16 * 1024 * 1024
+# Solo pide la copia diaria al ejecutor y espera si no está. Detenerla perdería la copia de ese día.
+CLIENT = "confitura-backup-daily.service"
 RECOVER_UNIT = """[Unit]
 Description=Recuperación de una actualización interrumpida de Confitura
-Before=confitura.service confitura-executor.service
+Before=confitura.service confitura-executor.service confitura-backup-daily.timer
 StartLimitIntervalSec=0
 
 [Service]
@@ -313,12 +320,20 @@ class Release:
 
     def _tracked(self, base):
         # La unidad de recuperación solo existe mientras hay un cambio a medias.
-        return [path for pattern in TRACKED for path in sorted(base.glob(pattern)) if path.name != RECOVER]
+        found = [path for pattern in TRACKED for path in sorted(base.glob(pattern)) if path.name != RECOVER]
+        for path in (base / name for name in PANEL):
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue
+            if stat.S_ISREG(info.st_mode) and info.st_size <= PANEL_SIZE:
+                found.append(path)
+        return found
 
     def _names(self):
         return [path.name for path in self.units.glob("confitura*.*")
                 if path.suffix in (".service", ".socket", ".timer", ".path")
-                and path.name not in (RECOVER, "confitura-update.service")]
+                and path.name not in (RECOVER, CLIENT, "confitura-update.service")]
 
     def _lock(self):
         for path in LOCKS:
@@ -367,6 +382,10 @@ class Release:
                 raise Problem("install_failed")
             self._step("start")
             if not self._healthy():
+                raise Problem("unhealthy")
+            # El instalador solo arranca el panel y el ejecutor.
+            timers = [name for name in active if name.endswith(".timer") and (self.units / name).exists()]
+            if timers and not self._systemctl("start", *timers):
                 raise Problem("unhealthy")
             os.sync()  # Un corte posterior no puede dejar archivos vacíos.
         except Exception as error:
@@ -479,7 +498,7 @@ class Release:
             self._systemctl("stop", *self._names())
             try:
                 self._lock()
-            except Problem:
+            except (Problem, OSError):
                 self._systemctl("--no-block", "start", *active)
                 raise
             # Mientras tanto pudo terminar una instalación a mano, que sustituye a este cambio.

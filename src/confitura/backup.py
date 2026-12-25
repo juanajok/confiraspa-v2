@@ -34,6 +34,11 @@ SOURCES = {LIBRARY: ROLES["library"], **{
 HOUR = "04:00"
 KEEP = 7
 KEEP_MAX = 60
+# SECURITY: además de las que se elijan, la primera copia de cada uno de estos días. Sin esto,
+# quien controle el panel podría desplazar las copias buenas en unos minutos.
+RECENT = 7 * 24 * 3600
+STAMP_FORMAT = "%Y%m%dT%H%M%SZ"
+FACTS = 64 * 1024
 # Una primera copia de varios terabytes puede durar muchas horas.
 TIMEOUT = 24 * 3600
 LATE = 48 * 3600
@@ -62,20 +67,46 @@ def problem(base=Path("/"), device=_device):
     return "backup_same_disk" if library == backup else None
 
 
+def moment(name):
+    """Fecha del nombre de una copia. None si no es posible: el disco puede venir de otro equipo."""
+    try:
+        value = calendar.timegm(time.strptime(name, STAMP_FORMAT)) if STAMP.fullmatch(name) else None
+    except ValueError:
+        return None
+    return value if value is not None and value < 2 ** 33 else None
+
+
+def _facts(path):
+    """Datos de una copia. SECURITY: el disco puede venir preparado. No se sigue un enlace ni se espera a una tubería."""
+    try:
+        with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC), "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                return {}
+            data = json.loads(stream.read(FACTS))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    found = {key: data.get(key) if type(data.get(key)) is int and 0 <= data[key] < 2 ** 53 else None
+             for key in ("finished", "files", "bytes", "differs")}
+    checked = data.get("checked")
+    if (isinstance(checked, dict) and set(checked) == {"at", "files"}
+            and all(type(value) is int and 0 <= value < 2 ** 33 for value in checked.values())):
+        found["checked"] = checked
+    if found["finished"] and found["finished"] >= 2 ** 33:
+        found["finished"] = None
+    return found
+
+
 def listing(folder):
     """Copias terminadas, de la más reciente a la más antigua."""
     try:
-        names = sorted((n for n in os.listdir(folder) if STAMP.fullmatch(n)), reverse=True)
+        names = sorted((n for n in os.listdir(folder) if moment(n) is not None), reverse=True)
     except OSError:
         return []
     found = []
     for name in names:
-        try:
-            data = json.loads((folder / name / "copia.json").read_text())
-        except (OSError, ValueError):
-            data = {}
-        if not isinstance(data, dict):
-            data = {}
+        data = _facts(folder / name / "copia.json")
         found.append({"id": name, **{key: data.get(key) for key in ("finished", "files", "bytes", "checked", "differs")}})
     return found
 
@@ -390,13 +421,16 @@ class Copier:
             destination.mkdir(parents=True)
             links = [f"--link-dest={folder / name}" for folder in bases if (folder / name).is_dir()]
             try:
-                code = self._rsync("--one-file-system", "--exclude=/lost+found", *links, "--",
+                code = self._rsync("--one-file-system", "--exclude=/lost+found",
+                                   # La unidad no puede crear dispositivos, y no son contenido.
+                                   "--no-devices", "--no-specials", *links, "--",
                                    f"/proc/self/fd/{source}/", f"{destination}/", pass_fds=(source,))
             finally:
                 os.close(source)
             # 24: algún archivo se ha borrado mientras se copiaba.
             if code not in (0, 24):
-                raise Failure("backup_full" if self._free() < self.margin else "copy_failed")
+                raise Failure("backup_full" if self._free() < self.margin else
+                              "copy_partial" if code == 23 else "copy_failed")
         # Si el disco se ha desconectado, lo copiado puede estar incompleto.
         self._ready()
         if not os.listdir(target / LIBRARY):
@@ -418,9 +452,8 @@ class Copier:
 
     def _stamp(self, used):
         """Fecha de la copia, siempre posterior a las que ya hay aunque el reloj haya retrocedido."""
-        layout = "%Y%m%dT%H%M%SZ"
-        known = [calendar.timegm(time.strptime(name, layout)) for name in used]
-        return time.strftime(layout, time.gmtime(max([int(self.now()), *(value + 1 for value in known)])))
+        known = [value for value in map(moment, used) if value is not None]
+        return time.strftime(STAMP_FORMAT, time.gmtime(max([int(self.now()), *(value + 1 for value in known)])))
 
     def _prepare(self):
         try:
@@ -446,6 +479,9 @@ class Copier:
         # antes para que un corte no deje una a medias.
         copies = listing(self.folder)
         saved = {copy["id"] for copy in copies[:keep]}
+        # copies va de la más reciente a la más antigua: queda la primera de cada día.
+        saved.update({copy["id"][:8]: copy["id"] for copy in copies
+                      if moment(copy["id"]) > self.now() - RECENT}.values())
         saved.update([copy["id"] for copy in copies if copy["checked"] and not copy["differs"]][:1])
         saved.update([copy["id"] for copy in copies if copy["differs"]][:1])
         for copy in copies:
@@ -571,6 +607,8 @@ ERRORS = {
     "source_empty": "La Biblioteca está vacía.",
     "backup_full": "Falta espacio en el disco de Copias. Libera espacio o conserva menos copias.",
     "copy_failed": "La copia no ha terminado. Revisa sudo journalctl -u confitura-backup.service -n 50",
+    "copy_partial": "Algunos archivos no se han podido leer o copiar, y la copia no se ha guardado. "
+                    "Cuáles: sudo journalctl -u confitura-backup.service -n 50",
     "copy_missing": "Esa copia ya no existe.",
     "copy_differs": "Los archivos restaurados no coinciden con los originales. Revisa el estado de los dos discos.",
     "nothing_to_compare": "Los archivos elegidos han cambiado desde la copia. No se ha podido comprobar.",

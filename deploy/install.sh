@@ -9,7 +9,7 @@ units=/etc/systemd/system
 command=/usr/local/bin/confitura
 modules=(src/confitura/{__init__,__main__,account,apply,apps,backup,catalog,client,executor,formatting,jobs,mounts,release,server,settings,storage,system,update,wizard}.py src/confitura/VERSION)
 services=(deploy/confitura.service deploy/confitura-executor.{service,socket} deploy/confitura-{format,app,backup,backup-daily,update}.service deploy/confitura-backup-daily.timer)
-files=("${modules[@]}" web/{panel.html,horizonte.css,panel.css,panel.js} "${services[@]}" deploy/confitura forge/catalog.json)
+files=("${modules[@]}" web/{panel.html,horizonte.css,panel.css,panel.js} "${services[@]}" deploy/confitura deploy/confitura.conf forge/catalog.json)
 for file in "${files[@]}"; do
     [[ -s "$file" ]] || { printf 'Falta %s\n' "$file" >&2; exit 1; }
 done
@@ -30,6 +30,11 @@ if [[ ! -r /proc/device-tree/model ]] || ! grep -aq 'Raspberry Pi' /proc/device-
 fi
 updates=/var/lib/confitura-update
 wait=0
+# SECURITY: cualquier usuario puede crear nombres en /run/lock. Se retira lo que no sea de root.
+for lock in /run/lock/confitura_install.lock /run/lock/confiraspa_install.lock; do
+    if [[ -L $lock || ( -e $lock && ( ! -f $lock || $(stat -c %u "$lock") != 0 ) ) ]]; then rm -rf -- "$lock"; fi
+    if [[ -e $lock ]]; then chmod 0600 "$lock"; fi
+done
 if (( ! update )); then
     # Durante una actualización sana también hay una marca. Recuperar entonces la estropearía.
     for unit in confitura-update confitura-recover; do
@@ -93,6 +98,9 @@ if [[ -s deploy/release.pem ]]; then install -m 0644 deploy/release.pem "$dest/c
 install -m 0644 web/{panel.html,horizonte.css,panel.css,panel.js} "$dest/web/"
 install -m 0644 "${services[@]}" "$units/"
 install -m 0755 deploy/confitura "$command"
+install -d -m 0755 /etc/tmpfiles.d
+install -m 0644 deploy/confitura.conf /etc/tmpfiles.d/
+systemd-tmpfiles --create /etc/tmpfiles.d/confitura.conf
 umask 077
 if [[ ! -s $config/key.pem ]]; then
     openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -out "$config/key.pem"

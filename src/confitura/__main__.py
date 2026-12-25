@@ -4,7 +4,6 @@ import argparse
 import getpass
 import json
 import os
-import sqlite3
 import subprocess
 import sys
 import time
@@ -22,6 +21,11 @@ OPTIONS = {"biblioteca": "library", "descargas": "downloads", "copias": "backup"
 ROLE_STATES = {"ready": "asignado", "missing": "sin asignar", "disconnected": "no conectado",
                "unknown": "sin datos"}
 DOWN = "El ejecutor no responde. Revisa sudo journalctl -u confitura-executor.service -n 50"
+
+
+def safe(text):
+    """SECURITY: un disco ajeno puede llevar en su etiqueta órdenes para la terminal."""
+    return "".join(c if c.isprintable() else "?" for c in str(text))
 
 
 def warn(text):
@@ -50,7 +54,7 @@ def show_mounts(disks, current):
     print("Volúmenes que se pueden asignar:")
     volumes = [(d, v) for d in annotate(disks) for v in d["volumes"] if not v["unavailable"]]
     for disk, volume in volumes:
-        print(" ", volume["uuid"], volume["name"], volume["label"] or "sin etiqueta", disk["id"])
+        print(" ", volume["uuid"], volume["name"], safe(volume["label"] or "sin etiqueta"), safe(disk["id"]))
     if not volumes:
         print("  Ninguno. Hace falta un volumen ext4 en un disco sin proteger.")
     return 0
@@ -86,15 +90,15 @@ def format_disk(options):
     if not options.disco:
         for disk in disks:
             reason = formatting.problem(disk)
-            print(disk["name"], disk["id"] or "sin identificar", disk["model"] or "modelo sin datos",
+            print(disk["name"], safe(disk["id"] or "sin identificar"), safe(disk["model"] or "modelo sin datos"),
                   "· " + (reason or "Se puede formatear"))
         return 0
     result = formatting.preview(options.disco, disks)
     if result["errors"]:
         return warn("\n".join(result["errors"]))
     disk = result["disk"]
-    print(f"Disco {disk['name']} · {disk['model'] or 'modelo sin datos'} · {disk['size_bytes'] / 1e9:.1f} GB")
-    print("Número de serie:", disk["serial"])
+    print(f"Disco {disk['name']} · {safe(disk['model'] or 'modelo sin datos')} · {disk['size_bytes'] / 1e9:.1f} GB")
+    print("Número de serie:", safe(disk["serial"]))
     print("Quedó a medias en un formateo anterior." if disk["interrupted"] else
           "No se reconoce su contenido. Eso no garantiza que no tenga datos.")
     print("Se borrará todo y no se podrá recuperar.")
@@ -374,7 +378,7 @@ def restore_access():
         code = account.reset()
     except BlockingIOError:
         return warn("Hay un trabajo o una instalación en curso. No se ha cambiado nada.")
-    except (OSError, sqlite3.Error, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError):
         return warn("No se ha podido completar. Puedes repetir la orden sin riesgo. "
                     "Si vuelve a fallar, revisa sudo journalctl -u confitura.service -n 50")
     if not account.ready():

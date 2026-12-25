@@ -124,19 +124,54 @@ class BackupTest(unittest.TestCase):
     def test_retention(self):
         names = [self.run_copy() for _ in range(KEEP + 2)]
         self.assertEqual(self.ids(), names[:1:-1])
+        # Reducir el límite y repetir copias no desplaza las de los últimos días.
         self.backup.configure({"enabled": False, "keep": 2}, self.steps.append, "ajustes")
+        for _ in range(4):
+            self.now += 60 - 86400
+            self.run_copy()
+        self.assertEqual(self.ids()[2:], names[:1:-1])
+        self.now += 6 * 86400
         names.append(self.run_copy())
-        self.assertEqual(self.ids(), names[:-3:-1])
+        # Hace más de siete días de las demás. Queda la última de aquellas: el límite es dos.
+        self.assertEqual(len(self.ids()), 2)
+        self.assertEqual(self.ids()[0], names[-1])
         # La última comprobada no se retira aunque salga del límite.
         self.backup.configure({"enabled": False, "keep": 1}, self.steps.append, "ajustes")
         good = names[-1]
         for _ in range(2):
+            self.now += 7 * 86400
             for path in ("Series/uno.mkv", "dos\nlíneas.txt"):
                 os.utime(self.library / path, (1, 1))
             self.before = lambda: self.touch_before_check()
             self.assertFails("nothing_to_compare", "copied", self.run_copy)
         self.assertIn(good, self.ids())
         self.assertEqual(len(self.ids()), 2)
+
+    def test_foreign_disk(self):
+        """Un disco de Copias preparado no cuelga la consulta ni impide copiar."""
+        good = self.run_copy()
+        for name in ("99999999T999999Z", "99991231T235959Z", "20260101T000000Z"):
+            (self.folder / name).mkdir()
+        os.mkfifo(self.folder / "20260101T000000Z/copia.json")
+        (self.folder / good / "copia.json").write_text(json.dumps(
+            {"finished": "\x1b[2J", "files": -1, "bytes": True, "checked": {"at": "x", "files": 1}, "differs": 2 ** 80}))
+        self.assertEqual(self.ids(), [good, "20260101T000000Z"])
+        self.assertEqual({key: value for key, value in listing(self.folder)[0].items() if key != "id"},
+                         dict.fromkeys(("finished", "files", "bytes", "checked", "differs")))
+        victim = self.base / "ajeno"
+        victim.write_text("x")
+        self.before = lambda: [os.symlink(victim, self.folder / name / "copia.tmp") for name in self.ids()[:1]
+                               if not (self.folder / name / "copia.tmp").is_symlink()]
+        self.assertGreater(self.run_copy(), good)
+        self.assertEqual(victim.read_text(), "x")
+
+    def test_unreadable_and_special_files(self):
+        os.mkfifo(self.library / "tuberia")
+        name = self.run_copy()
+        self.assertFalse((self.folder / name / "Biblioteca/tuberia").exists())
+        real = self.execute
+        self.execute = lambda *args, **options: 23 if "--one-file-system" in args else real(*args, **options)
+        self.assertFails("copy_partial", "kept", self.run_copy)
 
     def touch_before_check(self):
         request = json.loads((self.state / "backup/request.json").read_text())
