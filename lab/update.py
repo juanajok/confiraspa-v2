@@ -135,7 +135,12 @@ class Updates:
         assert self.state() == before  # Con la misma sesión: no se ha reiniciado nada.
         print("LAB_UPDATE untrusted rejected", flush=True)
         signature.write_bytes(good)
-        assert self.wait(self.request("install", version=NEW)) == ("succeeded", None, "not_needed")
+        job = self.request("install", version=NEW)
+        while not (BASE / "pending.json").exists():
+            time.sleep(0.2)
+        busy = subprocess.run(["bash", LAB / "deploy/install.sh"], capture_output=True, text=True)
+        assert busy.returncode == 1 and "en curso" in busy.stderr, busy
+        assert self.wait(job) == ("succeeded", None, "not_needed")
         assert VERSION.read_text().strip() == NEW
         self.same(before)
         self.clean()
@@ -188,6 +193,24 @@ class Updates:
         assert self.wait(job["id"]) == ("failed", "interrupted", "restored"), job
         self.clean()
         print("LAB_UPDATE power cut restored", flush=True)
+        self.rescue()
+
+    def rescue(self):
+        """Con un cambio a medias y el panel roto, repetir el instalador lo arregla."""
+        from confitura.release import Release
+        half = Release()
+        half.result = {"job": "0" * 16}
+        half._prepare()
+        half._save()
+        half._mark(["confitura.service", "confitura-executor.socket", "confitura-executor.service"], saved=True)
+        (FOLDER / "server.py").write_text("")
+        Path("/etc/confitura/managed").unlink()
+        result = subprocess.run(["bash", LAB / "deploy/install.sh"], capture_output=True, text=True)
+        assert result.returncode == 0 and "a medias" in result.stdout, result.stderr
+        assert VERSION.read_text().strip() == OLD and (FOLDER / "server.py").stat().st_size
+        self.clean()
+        self.login()
+        print("LAB_UPDATE rescued by hand", flush=True)
 
 
 if __name__ == "__main__":

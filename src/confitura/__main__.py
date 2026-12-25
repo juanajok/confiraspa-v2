@@ -70,6 +70,8 @@ def finish(answer, done, errors, recovery=RECOVERY, patience=0):
             silent += 1
             if silent > patience:
                 raise
+            if silent == 60:
+                print("Sigue en marcha. Confitura todavía no responde.")
     if job["state"] == "succeeded":
         print(done)
         return 0

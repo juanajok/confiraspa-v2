@@ -1,4 +1,5 @@
 """Versiones firmadas sobre un árbol temporal, con OpenSSL y el empaquetador reales."""
+import fcntl
 import json
 import os
 import shutil
@@ -309,6 +310,8 @@ class ReleaseTests(unittest.TestCase):
                     self.assertEqual(self.active, SERVICES)
                     if fail or describe(self.root)["version"] == OLD:
                         self.assertEqual(self.tree_state(), self.before)
+                    state = Update(self.root / "var/lib/confitura-executor", lambda *a, **k: True, self.root)
+                    self.assertEqual(state.recover({"id": "a"})[0] == "succeeded", describe(self.root)["version"] == NEW)
                     self.recover()  # El arranque siguiente quita lo que sobre, también la copia de las claves.
                     # Si murió antes de detener nada puede quedar el paquete, que es público.
                     for name in ("new", "download"):
@@ -325,11 +328,26 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(self.ask(), ("failed", "unfinished", "manual"))
         self.recover()
         self.assertEqual(self.tree_state(), self.before)
-        # Una marca sin copia no borra nada.
+        # Una marca sin copia no borra ni detiene nada.
         broken = self.root / "var/lib/confitura-update/pending.json"
         broken.write_text(json.dumps({"job": "a", "active": [], "saved": True, "restored": False}))
         with self.assertRaises(OSError):
             self.recover()
+        self.assertEqual(self.tree_state(), self.before)
+        self.assertEqual(self.active, SERVICES)
+
+    def test_recover_locked(self):
+        """Si otra instalación no suelta el bloqueo, no se dejan los servicios parados."""
+        self.faults = {"cut"}
+        with self.assertRaises(KeyboardInterrupt):
+            self.ask()
+        self.active = set(SERVICES)
+        with open(self.root / release.LOCKS[0], "w") as other:
+            fcntl.flock(other, fcntl.LOCK_EX)
+            with self.assertRaises(release.Problem):
+                self.recover()
+        self.assertEqual(self.active, SERVICES)
+        self.recover()
         self.assertEqual(self.tree_state(), self.before)
 
     def test_replaced_by_hand(self):

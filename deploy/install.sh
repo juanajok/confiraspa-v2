@@ -30,6 +30,15 @@ if [[ ! -r /proc/device-tree/model ]] || ! grep -aq 'Raspberry Pi' /proc/device-
 fi
 updates=/var/lib/confitura-update
 wait=0
+if (( ! update )); then
+    # Durante una actualización sana también hay una marca. Recuperar entonces la estropearía.
+    for unit in confitura-update confitura-recover; do
+        case $(systemctl show -p ActiveState --value "$unit.service") in
+            inactive | failed) ;;
+            *) printf 'Hay una actualización de Confitura en curso. Espera a que termine.\n' >&2; exit 1 ;;
+        esac
+    done
+fi
 if (( ! update )) && [[ -f $updates/pending.json && -f $updates/recover.py ]]; then
     printf 'Hay una actualización a medias. Se recupera antes la versión anterior.\n'
     python3 -I "$updates/recover.py" recover ||
@@ -113,7 +122,9 @@ if (( ! update )); then
     # reiniciar se volvería a la versión anterior. SECURITY: la copia incluye las claves.
     rm -f "$updates/pending.json" "$units/confitura-recover.service" \
         "$units/multi-user.target.wants/confitura-recover.service"
-    rm -rf "$updates/previous" "$updates/new" "$updates/download"
+    rm -rf "$updates/previous" "$updates/new" "$updates/download" "${dest%/*}"/.confitura.confitura \
+        "${config%/*}"/.confitura.confitura /var/lib/confitura/.admin.sqlite*.confitura \
+        /var/lib/confitura-executor/.jobs.sqlite*.confitura
 fi
 systemctl daemon-reload
 systemctl enable confitura.service confitura-executor.service confitura-executor.socket

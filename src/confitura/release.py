@@ -106,8 +106,9 @@ def fetch(url, path, limit):
 
 def answers(panel):
     """El ejecutor responde por su socket y, salvo que estuviera detenido, el panel por HTTPS."""
-    if panel and not execute("/usr/bin/curl", "-q", "--noproxy", "*", "--fail", "--silent", "--max-time", "10", "--cacert",
-                   "/etc/confitura/cert.pem", "--output", "/dev/null", "https://127.0.0.1:8443/api/v1/auth/session"):
+    # Sin validar el certificado: la petición no sale del equipo, y uno caducado no es un fallo de la versión.
+    if panel and not execute("/usr/bin/curl", "-q", "--noproxy", "*", "--fail", "--silent", "--max-time", "10",
+                             "--insecure", "--output", "/dev/null", "https://127.0.0.1:8443/api/v1/auth/session"):
         return False
     try:
         with socket.socket(socket.AF_UNIX) as conn:
@@ -407,11 +408,15 @@ class Release:
             self.sleep(2)
         return False
 
-    def _restore(self):
-        """Se puede repetir desde el principio. Cada archivo sigue en su sitio hasta tener su copia lista."""
+    def _copies(self):
         saved = {path.relative_to(self.previous) for path in self._tracked(self.previous)}
         if Path("opt/confitura") not in saved or Path("etc/confitura") not in saved:
             raise OSError("La copia no está completa")
+        return saved
+
+    def _restore(self):
+        """Se puede repetir desde el principio. Cada archivo sigue en su sitio hasta tener su copia lista."""
+        saved = self._copies()
         for name in sorted(saved):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             swap(self.previous / name, self.root / name)
@@ -468,10 +473,15 @@ class Release:
             return
         active = journal["active"]
         if journal["saved"]:
+            self._copies()  # Sin copia no hay nada que restaurar: mejor no detener lo que funcione.
             self._systemctl("daemon-reload")
             # El ejecutor puede tener el bloqueo mientras espera a nuestra unidad.
             self._systemctl("stop", *self._names())
-            self._lock()
+            try:
+                self._lock()
+            except Problem:
+                self._systemctl("--no-block", "start", *active)
+                raise
             # Mientras tanto pudo terminar una instalación a mano, que sustituye a este cambio.
             journal = self._pending()
             if journal:
