@@ -4,6 +4,7 @@ import hashlib
 import os
 import secrets
 import socket
+import sqlite3
 import ssl
 import subprocess
 import tempfile
@@ -11,6 +12,7 @@ import threading
 import time
 import unittest
 import uuid
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -88,6 +90,38 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         for _ in range(6):
             await self.post("setup", **args)
         self.assertEqual((await self.post("setup", **args)).status, 429)
+
+    async def test_wizard(self):
+        for path in ("wizard", "settings"):
+            self.assertEqual((await self.get("/api/v1/" + path)).status, 401)
+            self.assertEqual((await self.post("../" + path)).status, 401)
+        await self.post("setup", code=self.code, password=self.password)
+        read = lambda: self.get("/api/v1/wizard")
+        self.assertEqual(await (await read()).json(), {"step": "ajustes", "apps": [], "backup": False, "done": False})
+        progress = {"step": "revision", "apps": ["samba"], "backup": True, "done": False}
+        self.assertEqual((await self.post("../wizard", **progress)).status, 200)
+        for bad in ({"step": "x"}, {"step": []}, {"apps": ["x"]}, {"backup": 1}, {"done": None}, {"extra": 1}):
+            self.assertEqual((await self.post("../wizard", **{**progress, **bad})).status, 400)
+        # Se conserva al reiniciar el servicio y al restablecer el acceso.
+        with closing(sqlite3.connect(self.state / "admin.sqlite")) as conn, conn:
+            conn.execute("DELETE FROM owner")
+        await self.runner.cleanup()
+        await self.start()
+        await self.post("setup", code=self.code, password=self.password)
+        self.assertEqual(await (await read()).json(), progress)
+        # Una cuenta anterior al asistente no lo abre sola, tampoco tras restablecer el acceso.
+        for table in ("wizard", "owner"):
+            with closing(sqlite3.connect(self.state / "admin.sqlite")) as conn, conn:
+                conn.execute("DELETE FROM " + table)
+            await self.runner.cleanup()
+            await self.start()
+            await self.post("login" if table == "wizard" else "setup", code=self.code, password=self.password)
+            self.assertTrue((await (await read()).json())["done"])
+        answer = await (await self.get("/api/v1/settings")).json()
+        self.assertEqual(set(answer), {"hostname", "timezone", "zones"})
+        body = {"hostname": "servidor", "timezone": "Europe/Madrid", "request_id": str(uuid.uuid4())}
+        self.assertEqual((await self.post("../settings", **body)).status, 503)
+        self.assertEqual((await self.post("../settings", hostname="servidor")).status, 400)
 
     async def test_jobs(self):
         await self.post("setup", code=self.code, password=self.password)

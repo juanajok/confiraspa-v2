@@ -1,6 +1,6 @@
 # Diseño del ejecutor
 
-Diseño para [#36](https://github.com/juanajok/confiraspa-v2/issues/36) y para la segunda parte de [#34](https://github.com/juanajok/confiraspa-v2/issues/34). **Las cuatro entregas están implementadas**: el ejecutor, la aplicación de montajes, el volumen compartido y el formateo. Después se añadió la [instalación de Samba](#instalar-samba), primera parte de [#37](https://github.com/juanajok/confiraspa-v2/issues/37). Amplía el paso «Aplicación» de la [arquitectura](arquitectura.md) y sustituye al [spike](../spike/README.md) como referencia.
+Diseño para [#36](https://github.com/juanajok/confiraspa-v2/issues/36) y para la segunda parte de [#34](https://github.com/juanajok/confiraspa-v2/issues/34). **Las cuatro entregas están implementadas**: el ejecutor, la aplicación de montajes, el volumen compartido y el formateo. Después se añadió la [instalación de Samba](#instalar-samba), primera parte de [#37](https://github.com/juanajok/confiraspa-v2/issues/37), su [gestión](#gestionar-samba) y los [ajustes del equipo](#ajustes-del-equipo). Amplía el paso «Aplicación» de la [arquitectura](arquitectura.md) y sustituye al [spike](../spike/README.md) como referencia.
 
 ## Decisiones tomadas
 
@@ -12,7 +12,7 @@ Diseño para [#36](https://github.com/juanajok/confiraspa-v2/issues/36) y para l
 
 ## Alcance
 
-Hay cuatro operaciones que modifican el equipo. La primera es aplicar los montajes que muestra la [vista previa](arquitectura.md#vista-previa-de-montajes), también con un volumen compartido. El [formateo](#formatear) es la segunda e [instalar Samba](#instalar-samba), la tercera. La cuarta es [gestionar lo instalado](#gestionar-samba).
+Hay cinco operaciones que modifican el equipo. La primera es aplicar los montajes que muestra la [vista previa](arquitectura.md#vista-previa-de-montajes), también con un volumen compartido. El [formateo](#formatear) es la segunda e [instalar Samba](#instalar-samba), la tercera. La cuarta es [gestionar lo instalado](#gestionar-samba) y la quinta, [cambiar los ajustes del equipo](#ajustes-del-equipo).
 
 Quedan fuera la ejecución de scripts de Confiraspa, los comandos libres y la edición de `.env`.
 
@@ -247,6 +247,18 @@ El ejecutor la deja en `/run/confitura-app`, en memoria y legible solo por root.
 - **Interrupciones.** Se terminan los paquetes a medias. Una actualización cortada deja Samba en marcha si lo estaba. `disk` indica que volverá cuando se monte su disco. Una desinstalación que ya había quitado el paquete se da por terminada.
 - La versión anterior no se guarda. Una actualización que empeore Samba no se puede deshacer desde Confitura.
 
+## Ajustes del equipo
+
+`system.settings` recibe `{"hostname": "servidor", "timezone": "Europe/Madrid"}`. El nombre admite de 1 a 63 letras sin tilde, números y guiones, sin empezar ni acabar en guion y no solo números. La zona debe figurar en `zone.tab` o ser la actual.
+
+1. Cambia la zona con `timedatectl`.
+2. Sustituye en `/etc/hosts` la línea `127.0.1.1`, donde Debian guarda el nombre. El resto no se toca. Antes guarda una copia en `/var/lib/confitura-executor/settings`.
+3. Cambia el nombre con `hostnamectl`, comprueba el resultado y reinicia Avahi, si está en marcha, para anunciar el nombre nuevo.
+
+- **Si algo falla** se recuperan los valores anteriores. **Un corte** se resuelve al arrancar repitiendo el cambio, que no tiene efectos añadidos.
+- El ejecutor no gana permisos: systemd hace el cambio y `/etc` ya era accesible para sustituir `fstab`.
+- **cloud-init.** Si la tarjeta se preparó con `manage_etc_hosts: true`, cloud-init puede volver a escribir `/etc/hosts` con el nombre antiguo al reiniciar. El nombre del equipo no cambia, pero `sudo` puede avisar de que no lo resuelve. No se ha probado en una placa.
+
 ## Pruebas
 
 | Nivel | Qué comprueba |
@@ -264,7 +276,7 @@ El [laboratorio](../lab/README.md) cubre todos los casos de QEMU de la tabla con
 | `fstab` dañado | Sustitución atómica, copia previa, líneas con `nofail` y recuperación al arrancar |
 | Disco equivocado | UUID único, disco de la vista previa, protección del arranque y nueva lectura antes de escribir |
 | Formatear un disco con datos | Solo discos sin contenido reconocible, lectura directa antes de escribir y confirmación con serie y contraseña |
-| Error en el código con privilegios | Cuatro operaciones, biblioteca estándar, argumentos en lista y sin shell |
+| Error en el código con privilegios | Cinco operaciones, biblioteca estándar, argumentos en lista y sin shell |
 | Instalar paquetes desde el panel | Lista fija, repositorios del equipo, unidad propia y cancelación si hay que quitar algo |
 | Acceso a Biblioteca desde la red | Contraseña obligatoria y distinta de la del panel, solo redes privadas |
 | Conflicto con Confiraspa | Bloqueo compartido y rechazo de rutas o volúmenes que ya gestione |

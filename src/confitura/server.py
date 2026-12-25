@@ -16,7 +16,7 @@ from pathlib import Path
 from aiohttp import web
 
 from . import apps as applications
-from . import catalog
+from . import catalog, settings, wizard
 from .account import digest, weak
 from .client import SOCKET, call
 from .formatting import annotate_format, preview
@@ -65,7 +65,11 @@ def create_app(state, assets, pairing, executor=SOCKET):
     db = state / "admin.sqlite"
     with closing(sqlite3.connect(db)) as conn:
         conn.execute("CREATE TABLE IF NOT EXISTS owner (id INTEGER PRIMARY KEY CHECK(id=1), salt BLOB, verifier BLOB)")
+        wizard.prepare(conn)
         owner = conn.execute("SELECT salt, verifier FROM owner").fetchone()
+        if owner:
+            wizard.skip(conn)
+        conn.commit()
 
     sessions = {}
     attempts = deque()
@@ -124,6 +128,7 @@ def create_app(state, assets, pairing, executor=SOCKET):
                 verifier = await asyncio.to_thread(derive, password, salt)
                 with closing(sqlite3.connect(db)) as conn, conn:
                     conn.execute("INSERT INTO owner VALUES (1, ?, ?)", (salt, verifier))
+                    wizard.begin(conn)
                 owner = salt, verifier
             else:
                 verifier = await asyncio.to_thread(derive, password, owner[0])
@@ -246,6 +251,36 @@ def create_app(state, assets, pairing, executor=SOCKET):
             raise web.HTTPBadRequest()
         return await submit("app.manage", data)
 
+    async def read_settings(request):
+        if not authenticated(request):
+            raise web.HTTPUnauthorized()
+        return web.json_response(await asyncio.to_thread(settings.describe))
+
+    async def change_settings(request):
+        if not authenticated(request):
+            raise web.HTTPUnauthorized()
+        try:
+            data = await request.json()
+        except (ValueError, LookupError, RecursionError):
+            raise web.HTTPBadRequest()
+        if not isinstance(data, dict) or set(data) != {"hostname", "timezone", "request_id"}:
+            raise web.HTTPBadRequest()
+        return await submit("system.settings", data)
+
+    async def progress(request):
+        if not authenticated(request):
+            raise web.HTTPUnauthorized()
+        if request.method == "GET":
+            with closing(sqlite3.connect(db)) as conn:
+                return web.json_response(wizard.load(conn))
+        try:
+            data = wizard.parse(await request.json())
+        except (ValueError, LookupError, RecursionError):
+            raise web.HTTPBadRequest()
+        with closing(sqlite3.connect(db)) as conn, conn:
+            wizard.save(conn, data)
+        return web.json_response(data)
+
     async def format_plan(request):
         if not authenticated(request):
             raise web.HTTPUnauthorized()
@@ -333,6 +368,10 @@ def create_app(state, assets, pairing, executor=SOCKET):
     app.router.add_post("/api/v1/apps/plan", install_plan)
     app.router.add_post("/api/v1/apps/install", install)
     app.router.add_post("/api/v1/apps/manage", manage)
+    app.router.add_get("/api/v1/settings", read_settings)
+    app.router.add_post("/api/v1/settings", change_settings)
+    app.router.add_get("/api/v1/wizard", progress)
+    app.router.add_post("/api/v1/wizard", progress)
     app.router.add_get("/api/v1/jobs", jobs)
     app.router.add_get("/api/v1/jobs/{job:[0-9a-f]{16}}", jobs)
     return app

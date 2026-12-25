@@ -8,4 +8,4 @@ StandardOutput=journal+console
 StandardError=journal+console
 ExecStart=/bin/bash /lab/guest.sh
 # Igual que el límite por fase de lab/run.sh.
-TimeoutStartSec=50min
+TimeoutStartSec=90min

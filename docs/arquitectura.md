@@ -10,7 +10,7 @@ El propietario instala Raspberry Pi OS, ejecuta un comando por SSH y continúa e
 | [Panel local](../web/panel.html) | Consulta real por HTTPS con `panel.js` y los estilos de Horizonte | No carga la simulación. |
 | [Instalador](../deploy/install.sh) | Despliega la unidad de systemd y prepara el alta | Pendiente de validar en una Pi física. |
 | [API](../src/confitura/server.py) | aiohttp sirve los archivos del panel y la API autenticada | Cuenta única en SQLite, sesiones en memoria. Consulta los trabajos al ejecutor. |
-| [Ejecutor](../src/confitura/executor.py) | Proceso root separado que aplica los montajes y formateos autorizados, guarda el historial y responde por un socket local | Solo modifica el bloque de Confitura en `fstab` y sus montajes. [Formatea](ejecutor.md#formatear) con una unidad aparte y solo discos sin contenido reconocible. |
+| [Ejecutor](../src/confitura/executor.py) | Proceso root separado que aplica los ajustes, montajes, formateos e instalaciones autorizados, guarda el historial y responde por un socket local | Solo modifica el bloque de Confitura en `fstab` y sus montajes. [Formatea](ejecutor.md#formatear) con una unidad aparte y solo discos sin contenido reconocible. |
 | [src/confitura/](../src/confitura/system.py) | Lectura local de Linux y salida JSON por terminal | Solo consulta Linux, iproute2 y systemd. |
 | [forge/](../forge/catalog.json) | [Catálogo](#catálogo-de-aplicaciones) y compilación del manifiesto v1 | F0 aplica nombre y zona horaria. Deja pendientes servicios, discos y copias. |
 | [spike/](../spike/README.md) | Experimento de API, socket Unix y trabajos en SQLite | Los procesos de prueba comparten usuario. Queda fuera del despliegue. |
@@ -95,7 +95,7 @@ El [panel de lectura](instalacion.md) implementa los tres primeros pasos. La API
 El panel, la terminal y el compilador de Forge leen el mismo [catálogo](../forge/catalog.json). El instalador lo copia junto a la API. Cada aplicación declara funciones de disco, credenciales, requisitos, origen, puerto, cómo se detecta y las rutas que se conservan al desinstalarla.
 
 - `GET /api/v1/catalog` devuelve categorías, perfiles y aplicaciones, con las que ya están instaladas.
-- `POST /api/v1/catalog/plan` recibe `{"apps": ["sonarr"], "backup": false}`. Devuelve la selección efectiva, los discos necesarios y su estado, las credenciales que faltarían y las aplicaciones instaladas que quedan fuera de la selección, que se conservan. Un identificador desconocido responde 400. **No instala nada ni guarda la selección.** Cada aplicación lleva `status`: `absent`, `managed` si la instaló Confitura o `foreign` si se instaló por otro medio.
+- `POST /api/v1/catalog/plan` recibe `{"apps": ["sonarr"], "backup": false}`. Devuelve la selección efectiva, los discos necesarios y su estado, las credenciales que faltarían y las aplicaciones instaladas que quedan fuera de la selección, que se conservan. Un identificador desconocido responde 400. **No instala nada ni guarda la selección**, de lo que se ocupa el [asistente](#asistente-de-primer-arranque). Cada aplicación lleva `status`: `absent`, `managed` si la instaló Confitura o `foreign` si se instaló por otro medio.
 - `POST /api/v1/apps/plan` y `POST /api/v1/apps/install` revisan e instalan una aplicación. `POST /api/v1/apps/manage` la inicia, detiene, actualiza o desinstala. Por ahora solo Samba. [Diseño y límites](ejecutor.md#instalar-samba).
 
 Todas requieren sesión. El catálogo nombra las credenciales, sin pedirlas ni devolver sus valores. Solo `apps/install` recibe una contraseña, que no se guarda en Confitura.
@@ -104,6 +104,16 @@ Todas requieren sesión. El catálogo nombra las credenciales, sin pedirlas ni d
 - **Dependencias.** Sonarr, Radarr y Lidarr necesitan Transmission. Bazarr necesita Sonarr o Radarr. El panel añade lo que falta e indica quién lo necesita. El compilador no añade nada y rechaza el manifiesto incompleto.
 - **Copias.** La copia local es una opción aparte, no una aplicación. rclone queda fuera del catálogo hasta que haya destinos en la nube.
 - **`arr_suite`.** Los manifiestos lo siguen admitiendo como alias de Prowlarr, Radarr y Lidarr. Readarr y Whisparr no se ofrecen.
+
+## Asistente de primer arranque
+
+El asistente muestra de una en una las secciones del panel: ajustes, discos, aplicaciones y revisión. **No tiene operaciones propias.** Cada paso usa la misma vista previa, confirmación y recuperación que fuera de él, y se puede pasar de largo.
+
+- `GET /api/v1/wizard` devuelve `{"step", "apps", "backup", "done"}`. `POST` sustituye ese estado. Lo guarda el panel en `admin.sqlite`, sin pasar por el ejecutor.
+- **Cuándo se abre.** El avance se crea con la cuenta y el asistente se abre al entrar hasta que se termina o se salta. Una instalación anterior no tiene avance y no lo abre. Restablecer el acceso conserva el avance.
+- **Reanudar.** Se guarda al entrar en cada paso. Cada paso tiene su dirección, como `#asistente/discos`, para poder recargar y usar «Atrás». Un trabajo en marcha se sigue al volver a los discos, las aplicaciones o la revisión.
+- **Selección.** Es una intención: guardarla no instala nada. Fuera del asistente aparece marcada al consultar las aplicaciones.
+- `GET /api/v1/settings` devuelve nombre, zona y zonas disponibles. `POST` pide el cambio al [ejecutor](ejecutor.md#ajustes-del-equipo).
 
 ## Trabajos
 

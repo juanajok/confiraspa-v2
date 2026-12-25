@@ -22,6 +22,7 @@ let focused;
 const calls = [];
 const replies = [];
 const limits = [];
+let wizardReply = {step: 'ajustes', apps: [], backup: false, done: true};
 let poll;
 let requests = 0;
 const browser = {
@@ -33,10 +34,14 @@ const browser = {
   }},
   crypto: {randomUUID: () => 'peticion-' + ++requests},
   AbortController,
-  location: {hostname: '192.168.1.5'},
+  window: {},
+  location: {hostname: '192.168.1.5', pathname: '/', hash: ''},
+  history: {replaceState(state, title, url) { browser.location.hash = url.startsWith('#') ? url : ''; }},
   setTimeout(callback) { poll = callback; },
   clearTimeout() { poll = undefined; },
   async fetch(url, options) {
+    // El avance del asistente se lee una vez en cada sesión.
+    if (url.endsWith('/wizard') && !options.method) return {ok: true, status: 200, json: async () => wizardReply};
     calls.push({url, options});
     const [status, data, wait] = replies.shift();
     if (options.signal.aborted) throw new Error('AbortError');
@@ -591,6 +596,7 @@ async function test() {
   sample.sample_seconds++;
   await send();
   assert.match(traffic(), /Midiendo/);
+  await testWizard(catalogReply);
   replies.push([401]);
   await poll();
   assert.equal(ui.estado.hidden, true);
@@ -608,5 +614,168 @@ async function test() {
   assert.equal(ui.codigo.required, false);
   assert.equal(poll, undefined);
   console.log('OK: alta, métricas, avisos, reintentos, desconexión y caducidad de sesión.');
+}
+// Recorre el asistente en una sesión nueva. sample es la última lectura válida.
+async function testWizard(catalogReply) {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const other = zone === 'Asia/Tokyo' ? 'Asia/Seoul' : 'Asia/Tokyo';
+  const settings = (hostname, timezone) => ({hostname, timezone, zones: [zone, other].sort()});
+  const saved = extra => { wizardReply = {...wizardReply, ...extra}; return [200, wizardReply]; };
+  const sent = () => JSON.parse(calls.at(-1).options.body);
+  const go = async hash => { browser.location.hash = hash; await browser.window.onhashchange(); };
+  const disks = {disks: [{id: 'd1', name: 'sda', transport: 'usb', size_bytes: 1, format_problem: 'x',
+    volumes: [{uuid: 'u1', name: 'sda1', mounts: []}]}], assigned: {}};
+  const reading = [200, {hostname: 'pi', interfaces: [], sample_seconds: 1}];
+  assert.equal(ui.guia.hidden, true);
+  assert.equal(ui.lecturas.hidden, false);
+  // Una cuenta recién creada abre el asistente sola en el paso guardado.
+  replies.push([200, {}]);
+  await ui.salir.onclick();
+  wizardReply = {step: 'ajustes', apps: [], backup: false, done: false};
+  ui.codigo.value = 'codigo';
+  ui.clave.value = ui.repetir.value = 'clave simulada';
+  const enter = async () => {
+    ui.acceso.onsubmit({preventDefault() {}});
+    for (let i = 0; i < 12; i++) await tick();
+  };
+  replies.push([200, {}], reading, [200, settings('raspberrypi', other)]);
+  await enter();
+  assert.equal(ui.guia.hidden, false);
+  assert.equal(ui.lecturas.hidden, true);
+  assert.deepEqual(['ajustes', 'almacen', 'aplicaciones', 'repaso'].map(id => ui[id].hidden), [false, true, true, true]);
+  assert.match(ui.guiaTitulo.textContent, /Paso 1 de 4/);
+  assert.equal(ui.anterior.hidden, true);
+  // Propone la zona del navegador y lo explica.
+  assert.equal(ui.zona.value, zone);
+  assert.match(ui.zonaAyuda.textContent, new RegExp(other));
+  // Continuar guarda los ajustes. Un nombre rechazado no avanza ni pierde lo escrito.
+  ui.nombre.value = 'mi servidor';
+  ui.datosAjustes.reportValidity = () => true;
+  replies.push([400]);
+  await ui.siguiente.onclick();
+  assert.match(ui.avisoAjustes.textContent, /no vale/);
+  assert.match(ui.avisoGuia.textContent, /sin cambiarlos/);
+  assert.equal(browser.location.hash, '#asistente/ajustes');
+  ui.nombre.value = 'servidor';
+  replies.push([0]);
+  await ui.siguiente.onclick();
+  const first = sent().request_id;
+  const job = {id: 's1', operation: 'system.settings', state: 'failed', error: 'name_failed', recovery: 'restored', finished_at: 1};
+  replies.push([200, {job}]);
+  await ui.siguiente.onclick();
+  assert.deepEqual(sent(), {hostname: 'servidor', timezone: zone, request_id: first});
+  assert.match(ui.trabajoAjustes.textContent, /no se han guardado[^]*anteriores/);
+  assert.equal(ui.nombre.value, 'servidor');
+  assert.equal(browser.location.hash, '#asistente/ajustes');
+  replies.push([200, {job: {...job, state: 'succeeded', error: null}}], [200, settings('servidor', zone)]);
+  await ui.siguiente.onclick();
+  assert.match(ui.trabajoAjustes.textContent, /Ajustes guardados/);
+  assert.equal(browser.location.hash, '#asistente/discos');
+  // El avance se guarda al entrar en cada paso.
+  replies.push(saved({step: 'discos'}), [200, disks], [200, {jobs: []}]);
+  await browser.window.onhashchange();
+  assert.equal(ui.almacen.hidden, false);
+  assert.equal(ui.ajustes.hidden, true);
+  assert.equal(focused, ui.guiaTitulo);
+  // Avisa de una elección sin aplicar.
+  ui.library.value = 'u1';
+  await ui.siguiente.onclick();
+  assert.match(ui.avisoGuia.textContent, /sin aplicar/);
+  ui.library.value = '';
+  await ui.siguiente.onclick();
+  // Sin conexión lo dice y lo vuelve a intentar con la lectura siguiente.
+  replies.push([0]);
+  await browser.window.onhashchange();
+  assert.match(ui.avisoGuia.textContent, /No hay conexión/);
+  replies.push(reading, saved({step: 'aplicaciones'}), [200, catalogReply], [200, {jobs: []}]);
+  await poll();
+  assert.equal(ui.catalogo.hidden, false);
+  assert.equal(ui.eleccion.hidden, false);
+  // La selección se guarda al pasar a la revisión, que resume e instala.
+  const box = ui.listaApps.children[1].children[0].children[0];
+  box.checked = true;
+  box.onchange();
+  const chosen = catalogReply.apps.find(app => app.category === catalogReply.categories[0]).id;
+  await ui.siguiente.onclick();
+  const plan = {apps: [{id: chosen, name: 'Una', installed: false, status: null, source: 'Debian', required_by: [],
+    credentials: [], port: 1, roles: [], data: []}], roles: [], kept: [], backup: null};
+  const toReview = () => replies.push([200, catalogReply], [200, {jobs: []}], [200, settings('servidor', zone)],
+    [200, {...disks, assigned: {library: {uuid: 'u1', disk: 'd1'}, backup: {uuid: 'u9', disk: null}}}], [200, plan]);
+  replies.push(saved({step: 'revision', apps: [chosen]}));
+  toReview();
+  const before = calls.length;
+  await browser.window.onhashchange();
+  assert.deepEqual(JSON.parse(calls[before].options.body), {step: 'revision', done: false, apps: [chosen], backup: false});
+  assert.equal(ui.repaso.hidden, false);
+  assert.equal(ui.aplicaciones.hidden, false);
+  assert.equal(ui.eleccion.hidden, true);
+  const summary = ui.repasoDatos.children.map(line => line.children.map(cell => cell.textContent).join(': '));
+  assert.deepEqual(summary, ['Nombre: servidor', 'Zona horaria: ' + zone, 'Disco de Biblioteca: Asignado',
+    'Disco de Descargas: Sin asignar', 'Disco de Copias: Asignado, pero no está conectado']);
+  assert.match(ui.resumenApps.textContent, /todavía no puede instalar: Una/);
+  assert.equal(ui.siguiente.textContent, 'Terminar');
+  assert.equal(ui.saltar.hidden, true);
+  // Al volver a entrar se retoma en el mismo paso y con la misma selección.
+  replies.push([200, {}]);
+  await ui.salir.onclick();
+  assert.equal(ui.guia.hidden, true);
+  browser.location.hash = '';
+  replies.push([200, {}], reading);
+  toReview();
+  await enter();
+  assert.match(ui.guiaTitulo.textContent, /Paso 4 de 4/);
+  assert.equal(ui.listaApps.children[1].children[0].children[0].checked, true);
+  assert.deepEqual(replies, []);
+  // Cambiar otra vez mientras carga un paso interrumpe esa carga y muestra el último.
+  replies.push([200, {}, true], saved({step: 'ajustes'}), [200, settings('servidor', zone)]);
+  const slow = go('#asistente/discos');
+  await tick();
+  await go('#asistente/ajustes');
+  await slow;
+  assert.match(ui.guiaTitulo.textContent, /Paso 1 de 4/);
+  assert.deepEqual(replies, []);
+  assert.equal(ui.avisoGuia.textContent, '');
+  // Lo que se escribe tras un fallo de carga no lo sustituye el reintento.
+  await go('');
+  replies.push([0]);
+  await go('#asistente/ajustes');
+  ui.nombre.value = 'a medias';
+  ui.nombre.oninput();
+  replies.push(reading);
+  await poll();
+  assert.equal(ui.nombre.value, 'a medias');
+  replies.push(saved({step: 'revision'}));
+  toReview();
+  await go('#asistente/revision');
+  // Durante un cambio no se cambia de paso.
+  replies.push([200, {}, true]);
+  const busy = ui.datosAjustes.onsubmit({preventDefault() {}});
+  await tick();
+  assert.equal(ui.siguiente.disabled, true);
+  await go('#asistente/discos');
+  assert.equal(browser.location.hash, '#asistente/revision');
+  limits.at(-1).abort();
+  await busy;
+  // Terminar enseña el panel completo. Se puede volver a abrir.
+  replies.push([503]);
+  await ui.siguiente.onclick();
+  assert.match(ui.avisoGuia.textContent, /guardar el avance/);
+  assert.equal(ui.guia.hidden, false);
+  replies.push(saved({done: true}));
+  await ui.siguiente.onclick();
+  assert.equal(sent().done, true);
+  assert.equal(ui.guia.hidden, true);
+  assert.equal(ui.lecturas.hidden, false);
+  assert.equal(browser.location.hash, '');
+  assert.deepEqual(['ajustes', 'almacen', 'aplicaciones', 'eleccion'].map(id => ui[id].hidden), [false, false, false, false]);
+  ui.abrirAsistente.onclick();
+  assert.equal(browser.location.hash, '#asistente/ajustes');
+  replies.push(saved({step: 'ajustes'}), [200, settings('servidor', other)]);
+  await browser.window.onhashchange();
+  // Fuera del primer arranque no propone otra zona.
+  assert.equal(ui.zona.value, other);
+  await go('');
+  assert.equal(ui.guia.hidden, true);
+  assert.deepEqual(replies, []);
 }
 test().catch(error => { console.error(error); process.exitCode = 1; });
