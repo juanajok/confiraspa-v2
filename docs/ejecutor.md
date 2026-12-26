@@ -339,7 +339,7 @@ Las aplicaciones, los discos y `fstab` no se tocan. Al terminar hay que volver a
 | QEMU, con systemd | Panel aceptado y `nobody` rechazado, montaje visible en todo el equipo, reinicio, disco ausente sin escrituras en la SD, disco ocupado, línea que no monta y apagado brusco entre los pasos 4 y 5. Samba, con un cliente SMB real |
 | Placa física | Disco USB y NVMe, desconexión en caliente, corte de alimentación y acceso a Samba desde Windows, macOS y un móvil |
 
-El [laboratorio](../lab/README.md) cubre todos los casos de QEMU de la tabla con un disco desechable. Las pruebas en placa física están pendientes.
+El [laboratorio](../lab/README.md) cubre todos los casos de QEMU de la tabla con un disco desechable. Las [pruebas en placa física](pruebas-fisicas.md) están pendientes.
 
 ## Riesgos
 

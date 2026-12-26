@@ -1,6 +1,6 @@
 # Panel local de Confitura
 
-Esta versión está pensada para ensayos en una Raspberry Pi con Raspberry Pi OS Lite de 64 bits, Python 3.9 o posterior y systemd con soporte para LoadCredential. Se ha probado la API por HTTPS en Linux con datos locales. Queda por comprobar el despliegue en hardware real.
+Esta versión está pensada para ensayos en una Raspberry Pi con Raspberry Pi OS Lite de 64 bits, Python 3.9 o posterior y systemd con soporte para LoadCredential. Se ha probado la API por HTTPS en Linux con datos locales. Queda por comprobar el despliegue en hardware real, con la [guía de pruebas físicas](pruebas-fisicas.md).
 
 ## Antes de instalar
 
@@ -87,7 +87,7 @@ cd /media/Biblioteca && sudo find . -mindepth 1 -maxdepth 1 ! -name Biblioteca !
 cd && sudo confitura montajes --biblioteca UUID --descargas UUID
 ```
 
-Si desconectas un disco y lo vuelves a conectar, reinicia el equipo o pulsa «Ver cambios» y «Aplicar cambios» para montarlo de nuevo.
+Si desconectas un disco y lo vuelves a conectar, reinicia el equipo o pulsa «Consultar discos», «Ver cambios» y «Aplicar cambios» para montarlo de nuevo.
 
 Retirar una función desmonta el disco sin borrar nada. Su carpeta en `/media` queda vacía y bloqueada para que ningún programa llene la SD. Para borrarla, ejecuta antes `sudo chattr -i` sobre ella.
 
@@ -114,6 +114,8 @@ Un disco nuevo suele venir con una partición NTFS o exFAT, y Confitura no lo fo
 lsblk -o NAME,SIZE,MODEL,SERIAL,FSTYPE,LABEL,MOUNTPOINTS
 sudo wipefs --all /dev/sdX?* /dev/sdX
 ```
+
+Si el disco no tiene particiones, usa solo `sudo wipefs --all /dev/sdX`. Después pulsa otra vez «Consultar discos».
 
 Si el formateo se interrumpe, el disco queda a medias y el panel ofrece repetirlo.
 
