@@ -689,6 +689,13 @@ assert data["cpu_times"]["total"] > 0
 assert data["swap"] is not None and data["zram"] is not None
 assert isinstance(data["interfaces"], list), data["interfaces"]
 assert data["services"].get("confitura.service") == "active", data["services"]
+# Parches automáticos: activados, con el origen de seguridad de Debian y sin reinicios.
+assert data["patches"]["enabled"] is True, data["patches"]
+trial = subprocess.run(["unattended-upgrade", "--dry-run", "--debug"], capture_output=True, text=True)
+assert trial.returncode == 0 and "label=Debian-Security" in trial.stdout + trial.stderr, trial
+subprocess.run(["/usr/lib/apt/apt.systemd.daily", "install"], check=True, stdout=subprocess.DEVNULL)
+assert json.loads(call("/api/v1/system"))["patches"]["last"] is not None
+print("LAB_PATCHES", data["patches"])
 print("LAB_MONITOR", data["services"], data["alerts"])
 if stage == "setup" and "systemd.unit=lab-confitura.service" in Path("/proc/cmdline").read_text():
     # La interfaz solo existe en el invitado y carece de salida al exterior.

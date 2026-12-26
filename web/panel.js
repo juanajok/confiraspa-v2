@@ -296,6 +296,11 @@ function diagnose(data) {
   }
   const down = [...units(data.services, false), ...units(data.services, true)];
   alarms.push(...down);
+  const patches = patchHealth(data.patches);
+  if (patches) {
+    alarms.push(patches);
+    band(3, 'warn', ui.tareas.className === 'warn' ? 'Varias tareas necesitan atención' : patches.short);
+  }
   const copies = copyHealth(data.backup);
   if (copies) {
     alarms.push(copies);
@@ -311,6 +316,25 @@ function diagnose(data) {
     ui.temperatura.textContent, alarms.map(alarm => alarm.short).join(' · ') ||
       (bands.some(id => ui[id].className === 'unknown') ? 'Datos parciales' : '—'));
   if (ui.historial.childElementCount > 60) ui.historial.firstElementChild.remove();
+}
+
+function patchHealth(patches) {
+  if (!patches || patches.enabled == null) return null;
+  const line = value => row(ui.temporizadores, 'Parches automáticos', value);
+  if (patches.reboot) {
+    line('Falta reiniciar').className = 'warn';
+    return {short: 'Falta reiniciar', text: 'Hay actualizaciones instaladas que no se aplican hasta reiniciar la Raspberry.'};
+  }
+  if (!patches.enabled) {
+    line('Desactivados').className = 'warn';
+    return {short: 'Parches desactivados', text: 'La Raspberry no instala sola los parches de seguridad. Si no lo has decidido tú, repite el instalador de Confitura.'};
+  }
+  if (patches.late) {
+    line('Atrasados').className = 'warn';
+    return {short: 'Parches atrasados', text: 'Hace más de tres días que no se buscan parches de seguridad. Comprueba la conexión a internet.'};
+  }
+  line(patches.last == null ? 'Activados, aún sin ejecutar' : 'Al día');
+  return null;
 }
 
 // La copia solo avisa si está programada. Sin respuesta del ejecutor no se muestra nada.

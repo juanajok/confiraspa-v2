@@ -383,6 +383,18 @@ async function test() {
     root_disk: {total_bytes: 1000, used_bytes: 840}, memory: {total_bytes: 1000, available_bytes: 20}});
   await send();
   assert.equal(ui.b1.className, 'ok');
+  // Parches automáticos: solo avisan si no se aplican.
+  for (const [state, text] of [[{enabled: true, last: null, late: false, reboot: false}, null],
+    [{enabled: false, late: false, reboot: false}, /no instala sola los parches/],
+    [{enabled: true, late: true, reboot: false}, /más de tres días/],
+    [{enabled: true, late: false, reboot: true}, /hasta reiniciar/],
+    [{enabled: null, late: false, reboot: false}, null]]) {
+    sample.patches = state;
+    await send();
+    if (text) assert.match(alarms(), text);
+    else assert.doesNotMatch(alarms(), /parches|reiniciar/);
+  }
+  delete sample.patches;
   sample.root_disk.used_bytes = 850;
   await send();
   assert.match(alarms(), /^Queda poco espacio.*85 %/);
