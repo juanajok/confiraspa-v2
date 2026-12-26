@@ -119,8 +119,11 @@ class Updates:
         assert not left and not list(Path("/etc/systemd/system").glob("**/confitura-recover.service")), left
 
     @staticmethod
-    def timer():
-        subprocess.run(["systemctl", "is-active", "--quiet", TIMER], check=True)
+    def timer(running=True):
+        """Activado para los próximos arranques y, salvo tras reparar a mano, en marcha."""
+        subprocess.run(["systemctl", "is-enabled", "--quiet", TIMER], check=True)
+        if running:
+            subprocess.run(["systemctl", "is-active", "--quiet", TIMER], check=True)
 
     @staticmethod
     def locks():
@@ -238,6 +241,8 @@ class Updates:
         assert VERSION.read_text().strip() == OLD and (FOLDER / "server.py").stat().st_size
         self.clean()
         self.login()
+        # Tras el corte no hay timers.target en el ensayo: basta con que arranque la próxima vez.
+        self.timer(running=False)
         print("LAB_UPDATE rescued by hand", flush=True)
 
 
