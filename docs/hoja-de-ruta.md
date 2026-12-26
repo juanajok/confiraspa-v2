@@ -25,4 +25,4 @@ El [tablero de hitos](https://github.com/juanajok/confiraspa-v2/milestones) reco
 
 La primera alfa se centra en el estado del equipo y el diagnóstico. El inventario de discos precede a los cambios de almacenamiento. Antes de habilitar operaciones privilegiadas en el panel o en la CLI hay que completar y probar el ejecutor de #36. Esto incluye aplicar cambios de montaje o formateo de #34, cuya interfaz de revisión puede desarrollarse antes.
 
-Las pruebas de [QEMU](../lab/README.md) complementan la validación en placas físicas. Para cada candidata se documentarán los perfiles probados, los resultados y las limitaciones. Crear un hito no publica una versión.
+Las pruebas de [QEMU](../lab/README.md) complementan la [validación en placas físicas](pruebas-fisicas.md). Para cada candidata se documentarán los perfiles probados, los resultados y las limitaciones. Crear un hito no publica una versión.
