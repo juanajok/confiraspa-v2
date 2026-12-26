@@ -71,3 +71,16 @@ El primer ensayo descubrió que el instalador podía abandonar la comprobación 
 | Pi 3 | 512 MiB → 490 024 · 1 GiB → 938 920 |
 | Pi 4 | 1 GiB → 938 756 · 2 GiB → 2 019 648 · 4 GiB → 4 012 620 · 8 GiB → 8 127 036 |
 | Pi 5 | 2 GiB → 2 019 648 · 4 GiB → 4 012 620 · 8 GiB → 8 127 036 · 16 GiB → 16 355 860 |
+
+## Resultado del 26 de diciembre de 2026
+
+Candidata para [#41](https://github.com/juanajok/confiraspa-v2/issues/41): los diez perfiles pasan el ensayo completo, con sus dos arranques, sobre el commit `4c184b6`. La actualización pasa en `pi5-2` y `pi4-2` sobre `eab0ed6`, que solo cambia ese ensayo respecto del anterior. Kernels y QEMU como en el resultado anterior.
+
+| Perfiles | Alcance |
+| --- | --- |
+| pi3-512m, pi3-1, pi4-1 | Alta, reinstalación y reinicio. Sin discos, copias ni Samba |
+| pi4-2, pi4-4, pi4-8, pi5-2, pi5-4, pi5-8, pi5-16 | Además, montajes, formateo, copias, Samba y conexiones |
+
+Los tiempos son de un anfitrión sin más carga: cerca de una hora por perfil `virt`. **Ejecuta la matriz en serie.** Con dos series a la vez las máquinas van a la mitad de velocidad y fallan sin que el código tenga la culpa: se agota el límite de 90 minutos por arranque, o el panel responde 503 al consultar los trabajos.
+
+Quedan sin cubrir las placas físicas. La [guía de pruebas](../docs/pruebas-fisicas.md) está sin ejecutar.

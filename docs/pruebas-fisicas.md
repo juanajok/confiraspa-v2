@@ -105,7 +105,7 @@ cat /sys/class/thermal/cooling_device*/type
 for _ in 1 2 3 4; do timeout 600 sha256sum /dev/zero & done; wait
 ```
 
-**«Límite térmico de CPU» puede decir «Sin datos».** Confitura busca un sensor que las imágenes actuales de Raspberry Pi OS no parecen ofrecer. Entonces «Sistema» muestra «Sin datos completos». No pares por esto: anota lo que ves y la salida de la última orden.
+**«Límite térmico de CPU» dirá «No disponible».** Las imágenes actuales de Raspberry Pi OS no publican ese sensor. «Sistema» no depende de él. Si muestra otra cosa, anótalo junto con la salida de la última orden.
 
 Con 80 °C o más, el panel debe avisar de que está muy caliente. **No tapes la ventilación para llegar ahí.** Si no se alcanza, anota la máxima y que el aviso no se ha visto.
 

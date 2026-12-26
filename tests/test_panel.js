@@ -383,6 +383,15 @@ async function test() {
     root_disk: {total_bytes: 1000, used_bytes: 840}, memory: {total_bytes: 1000, available_bytes: 20}});
   await send();
   assert.equal(ui.b1.className, 'ok');
+  // Las imágenes actuales de Raspberry Pi OS no publican el límite térmico.
+  sample.alerts.thermal_limit = null;
+  await send();
+  assert.equal(ui.b1.className, 'ok');
+  assert.equal(ui.limite.textContent, 'No disponible');
+  sample.alerts.undervoltage = null;
+  await send();
+  assert.equal(ui.b1.className, 'unknown');
+  sample.alerts = {undervoltage: false, thermal_limit: false};
   sample.root_disk.used_bytes = 850;
   await send();
   assert.match(alarms(), /^Queda poco espacio.*85 %/);

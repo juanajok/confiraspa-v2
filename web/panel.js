@@ -284,10 +284,13 @@ function diagnose(data) {
     ...check('limite', thermal_limit, {short: 'Más lenta por el calor',
       text: 'La Raspberry ha bajado su velocidad para no calentarse más. Mejora la ventilación.'})
   ];
+  // El kernel actual de Raspberry Pi OS no publica este dato. Su falta no deja el sistema sin
+  // diagnóstico: el calor se sigue vigilando con la temperatura.
+  if (thermal_limit == null) ui.limite.textContent = 'No disponible';
   ui.disco.className = full ? 'warn' : '';
   ui.ram.className = low ? 'warn' : '';
   if (alarms.length) band(0, 'warn', alarms.length === 1 ? alarms[0].short : alarms.length + ' avisos');
-  else if ([full, low, heat, undervoltage, thermal_limit].some(v => v == null)) band(0, 'unknown', 'Sin datos completos');
+  else if ([full, low, heat, undervoltage].some(v => v == null)) band(0, 'unknown', 'Sin datos completos');
   else band(0, 'ok', 'Sin alertas');
   network(data);
   if (ui.enlace.className === 'warn') {
