@@ -1,0 +1,22 @@
+[Unit]
+Description=Elimina lo que lleva más de 30 días en la papelera de Confitura
+After=media-Biblioteca.mount
+# Sin el disco o sin papelera no hay nada que hacer.
+ConditionPathIsMountPoint=/media/Biblioteca
+ConditionPathIsDirectory=/media/Biblioteca/Papelera de Confitura
+
+[Service]
+Type=oneshot
+# SECURITY: solo puede borrar lo que podría borrar quien comparte la carpeta. find no sigue enlaces.
+User=familia
+Group=confitura-datos
+# RISK: borra archivos. La fecha que cuenta es la del cambio, que es cuando llegaron a la papelera.
+ExecStart=/usr/bin/find "/media/Biblioteca/Papelera de Confitura" -xdev -mindepth 1 ( ( ! -type d -ctime +29 ) -o ( -type d -empty ) ) -delete
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=-/media/Biblioteca
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+CapabilityBoundingSet=

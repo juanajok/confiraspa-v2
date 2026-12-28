@@ -86,6 +86,7 @@ class Samba:
         self.works()
         print("LAB_SAMBA installed")
         self.access()
+        self.trash()
         self.disk()
         self.password()
         self.manage()
@@ -206,6 +207,39 @@ class Samba:
         for path in Path("/var/lib/confitura-executor").rglob("*"):
             assert not path.is_file() or SECRET.read_text().encode() not in path.read_bytes(), path
         print("LAB_SAMBA access restricted")
+
+    def trash(self):
+        """Lo borrado desde la red se aparta y se elimina a los 30 días."""
+        folder = LIBRARY / "Papelera de Confitura"
+        note = folder / "Docs/nota"
+        for _ in range(2):  # Dos con el mismo nombre: se guardan las dos.
+            result = self.client("mkdir Docs; put sube Docs/nota; del Docs/nota")
+            assert not (LIBRARY / "Docs/nota").exists(), result
+        assert len(list(note.parent.iterdir())) == 2 and note.stat().st_uid != 0, list(note.parent.iterdir())
+        result = self.client('rename "Papelera de Confitura/Docs/nota" Docs/nota')
+        assert result.returncode == 0 and (LIBRARY / "Docs/nota").exists(), result
+        self.client("del Docs/nota")
+        # Lo que se borra dentro de la papelera desaparece.
+        before = len(list(folder.rglob("*")))
+        result = self.client('del "Papelera de Confitura/Docs/nota"')
+        assert result.returncode == 0 and len(list(folder.rglob("*"))) == before - 1, (result, list(folder.rglob("*")))
+        unit = "confitura-trash.service"
+        subprocess.run(["systemctl", "is-enabled", "--quiet", "confitura-trash.timer"], check=True)
+        kept = list(folder.rglob("*"))
+        subprocess.run(["systemctl", "start", unit], check=True)
+        assert list(folder.rglob("*")) == kept, "Se ha eliminado algo reciente"
+        # Como si ya hubieran pasado los 30 días.
+        command, = [line for line in Path("/etc/systemd/system", unit).read_text().splitlines()
+                    if line.startswith("ExecStart=")]
+        drop = Path("/run/systemd/system", unit + ".d") / "lab.conf"
+        drop.parent.mkdir(exist_ok=True)
+        drop.write_text("[Service]\nExecStart=\n" + command.replace("+29", "-1") + "\n")
+        subprocess.run(["systemctl", "daemon-reload"], check=True)
+        subprocess.run(["systemctl", "start", unit], check=True)
+        assert folder.is_dir() and not list(folder.iterdir()), list(folder.rglob("*"))
+        drop.unlink()
+        subprocess.run(["systemctl", "daemon-reload"], check=True)
+        print("LAB_SAMBA trash kept, restored and emptied")
 
     def disk(self):
         """No se puede retirar su disco en marcha, y sin disco no escribe en la SD."""

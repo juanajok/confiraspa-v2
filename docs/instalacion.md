@@ -182,6 +182,15 @@ sudo confitura instalar samba
 - Si se desconecta el disco, Samba se detiene. Vuelve al [montarlo de nuevo](#asignar-los-discos).
 - Para cambiar el disco de Biblioteca, detén antes Samba e inícialo después.
 
+### Papelera
+
+Lo que se borra desde la red no desaparece: pasa a la carpeta «Papelera de Confitura» de Biblioteca, con las mismas subcarpetas que tenía. Para recuperarlo, muévelo desde allí a su sitio. A los 30 días se elimina solo. Lo que borras dentro de la papelera desaparece en el momento.
+
+- Sobrescribir un archivo no guarda la versión anterior.
+- Lo que borran los programas de la propia Raspberry, o tú por SSH, no pasa por la papelera.
+- Ocupa sitio en el disco de Biblioteca y no entra en las [copias](#copias-de-la-biblioteca).
+- Si tenías Samba instalado desde Confitura, la papelera se activa al actualizar Confitura. Si has editado `smb.conf`, no se toca.
+
 En «Ver qué hace falta», la ficha de Samba permite detenerlo, iniciarlo, actualizarlo y desinstalarlo. Por SSH
 
 ```bash

@@ -9,6 +9,8 @@ from pathlib import Path
 
 # Mismas rutas que forge/catalog.json. Una prueba comprueba que coinciden.
 ROLES = {"library": "/media/Biblioteca", "downloads": "/media/Descargas", "backup": "/media/Backup"}
+# Papelera de la Biblioteca compartida. Se vacía sola y no entra en las copias.
+TRASH = "Papelera de Confitura"
 NAMES = {"library": "Biblioteca", "downloads": "Descargas", "backup": "Copias"}
 # Biblioteca y Descargas en un mismo volumen: se monta una vez y /media queda como bind.
 # Los enlaces duros solo funcionan dentro de SHARED, no entre las dos rutas de /media.

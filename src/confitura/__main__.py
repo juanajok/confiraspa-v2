@@ -141,7 +141,8 @@ def install(options):
     answer = call("app.install", {"app": options.app, "plan_id": result["plan_id"], "password": password},
                   str(uuid.uuid4()))
     return finish(answer, f"{result['name']} está listo. Abre \\\\IP-DE-LA-RASPBERRY\\{result['share']} en Windows o "
-                  f"smb://IP-DE-LA-RASPBERRY/{result['share']} en Mac, con el usuario {result['user']}.",
+                  f"smb://IP-DE-LA-RASPBERRY/{result['share']} en Mac, con el usuario {result['user']}. "
+                  "Lo que se borre desde la red se guarda 30 días en «Papelera de Confitura».",
                   apps.ERRORS, {**RECOVERY, **apps.RECOVERY})
 
 

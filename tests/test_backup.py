@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from confitura import __main__ as terminal
 from confitura import backup
+from confitura.mounts import TRASH
 from confitura.apply import ERRORS as COMMON, RECOVERY
 from confitura.backup import ERRORS, FOLDER, KEEP, LATE, STAMP, TIMER, UNIT, Backup, Copier, execute, listing, problem
 from confitura.executor import Executor, Rejected
@@ -333,6 +334,18 @@ class BackupTest(unittest.TestCase):
         (self.library / "lost+found").mkdir(parents=True)
         self.assertFails("source_empty", "kept", self.run_copy)
         self.assertEqual(self.ids(), names)
+        # Si solo queda la papelera, también está vacía.
+        (self.library / TRASH).mkdir()
+        (self.library / TRASH / "borrado").write_text("x")
+        self.assertFails("source_empty", "kept", self.run_copy)
+        self.assertEqual(self.ids(), names)
+
+    def test_trash_is_not_copied(self):
+        (self.library / TRASH).mkdir()
+        (self.library / TRASH / "borrado").write_text("x")
+        name = self.run_copy()
+        self.assertFalse((self.folder / name / "Biblioteca" / TRASH).exists())
+        self.assertEqual(listing(self.folder)[0]["files"], 2)
 
     def test_full_disk(self):
         self.margin = 2 ** 62
