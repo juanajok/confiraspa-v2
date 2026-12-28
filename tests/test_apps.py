@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from confitura import __main__ as terminal
-from confitura.apps import (refresh, ACTIONS, CONF, CONFIG, DEPENDENCY, DROPIN, ERRORS, INSTALL, MARK, PREVIOUS, RECOVERY, SHARE, STEPS,
+from confitura.apps import (refresh, ACTIONS, CONF, CONFIG, DEPENDENCY, DROPIN, ERRORS, INSTALL, MARK, PLAIN, PREVIOUS, RECOVERY, SHARE, STEPS,
                             Install, Installer, Manage, in_use, preview, running, status, valid_password)
 from confitura.apply import ERRORS as COMMON, RECOVERY as COMMON_RECOVERY
 from confitura.jobs import Failure
@@ -35,6 +35,7 @@ class World:
         self.debian_config = "[homes]\n"
         self.folder_ready, self.waits = False, []
         self.version, self.mixed = 1, False  # mixed: bibliotecas de dos versiones.
+        self.module = True  # El paquete samba trae la papelera, como en Debian 13.
         self.executor = Install(self.state, self.run, self.systemctl, self.disks, lambda _: CHOICE, self.root)
         self.manager = Manage(self.state, self.run, self.systemctl, self.disks, lambda _: CHOICE, self.root)
 
@@ -68,6 +69,8 @@ class World:
 
     def install_package(self):
         self.package = "installed"
+        if self.module:
+            self.place("usr/lib/aarch64-linux-gnu/samba/vfs/recycle.so", "")
         self.place("usr/lib/systemd/system/smbd.service", "")
         if self.read(CONF) is None:
             self.place(CONF, self.debian_config)
@@ -189,6 +192,28 @@ class AppTests(unittest.TestCase):
             refresh(self.world.root)
             self.assertEqual(path.read_text(), after)
         self.assertEqual([p.name for p in path.parent.iterdir()], [path.name])
+
+    def test_refresh_adds_the_trash(self):
+        """Un Samba anterior recibe la papelera, salvo que lo hayan editado o falte el módulo."""
+        self.install()
+        calls = []
+        config = self.world.root / CONF
+        module = self.world.root / "usr/lib/aarch64-linux-gnu/samba/vfs/recycle.so"
+        for before, present, after in ((PLAIN, False, PLAIN), (PLAIN + "# mío\n", True, PLAIN + "# mío\n"),
+                                       (PLAIN, True, CONFIG), (CONFIG, True, CONFIG)):
+            config.write_text(before)
+            module.unlink(missing_ok=True)
+            if present:
+                self.world.place(str(module.relative_to(self.world.root)), "")
+            refresh(self.world.root, lambda *args: calls.append(args))
+            self.assertEqual(config.read_text(), after)
+        self.assertEqual(calls, [("/usr/bin/systemctl", "try-reload-or-restart", "smbd.service")])
+
+    def test_trash_module_of_debian_12(self):
+        """Si el paquete de Samba no trae el módulo, se instala el que lo trae."""
+        self.world.module = False
+        self.install()
+        self.assertTrue([name for name, _ in self.world.calls if name.endswith("samba-vfs-modules")])
 
     def test_configuration(self):
         for line in ("map to guest = Never", "restrict anonymous = 2", "valid users = familia", "usershare max shares = 0"):

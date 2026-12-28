@@ -22,7 +22,7 @@ from pathlib import Path
 from .apply import command
 from .formatting import execute, store
 from .jobs import Failure, Operation
-from .mounts import BINDS, NAMES, ROLES, SHARED, assigned
+from .mounts import BINDS, NAMES, ROLES, SHARED, TRASH, assigned
 from .storage import inventory
 from .system import unit_installed
 
@@ -48,9 +48,19 @@ CONF = "etc/samba/smb.conf"
 PREVIOUS = "etc/samba/smb.conf.antes-de-confitura"
 DROPIN = "etc/systemd/system/smbd.service.d/confitura.conf"
 MARK = "# Generado por Confitura. Una nueva instalación sustituye este archivo."
+MODULE = "usr/lib/*/samba/vfs/recycle.so"
+# Lo borrado desde la red se aparta. confitura-trash.service lo elimina a los 30 días. Lo que se
+# borra dentro de la papelera desaparece. Sobrescribir un archivo no guarda la versión anterior.
+RECYCLE = f"""   vfs objects = recycle
+   recycle:repository = {TRASH}
+   recycle:keeptree = yes
+   recycle:versions = yes
+   recycle:directory_mode = 0775
+   recycle:subdir_mode = 0775
+"""
 # SECURITY: sin invitados, sin impresoras, sin carpetas creadas por usuarios y solo
 # desde redes privadas. Las copias no se comparten: un equipo infectado las cifraría.
-CONFIG = f"""{MARK}
+PLAIN = f"""{MARK}
 [global]
    server role = standalone server
    server string = Confitura
@@ -75,6 +85,8 @@ CONFIG = f"""{MARK}
    directory mask = 2775
    veto files = /lost+found/
 """
+# PLAIN es la configuración de las versiones sin papelera: refresh la reconoce y la actualiza.
+CONFIG = PLAIN + RECYCLE
 # SECURITY: un enlace dentro del volumen compartido haría que el montaje mostrara otra carpeta del
 # equipo, como /etc. Se comprueba en cada arranque, antes de tocar permisos y de compartir nada.
 SOURCE_CHECK = f"""root=$$(findmnt -nro FSROOT -M {SHARE}); \
@@ -116,6 +128,7 @@ APT = ("/usr/bin/apt-get", "-q", "-y", "-o", "DPkg::Lock::Timeout=300", "-o", "D
 # --fix-broken permite repetir una instalación que se cortó con dependencias a medias.
 INSTALL = ("install", "--no-remove", "--no-install-recommends", "--fix-broken", "samba")
 UPGRADE = ("install", "--only-upgrade", "--no-remove", "--no-install-recommends", "samba")
+MODULES = ("install", "--no-remove", "--no-install-recommends", "samba-vfs-modules")
 # Sin nombrar samba: así apt acepta terminar una actualización cortada entre dos bibliotecas.
 FIX = ("install", "--fix-broken", "--no-remove", "--no-install-recommends")
 CONFIGURE = ("/usr/bin/dpkg", "--force-confdef", "--force-confold", "--configure", "-a")
@@ -137,18 +150,26 @@ def status(root=Path("/")):
         return "foreign"
 
 
-def refresh(root=Path("/")):
-    """La llama el instalador: un Samba ya instalado recibe la unidad de esta versión."""
-    path = root / DROPIN
+def refresh(root=Path("/"), command=command):
+    """La llama el instalador: un Samba ya instalado recibe la unidad y la papelera de esta versión."""
+    _renew(root / DROPIN, lambda text: text.startswith(MARK) and text != DEPENDENCY, DEPENDENCY)
+    # Solo si nadie la ha editado. Sin el módulo, el recurso dejaría de abrirse.
+    if any(root.glob(MODULE)) and _renew(root / CONF, lambda text: text == PLAIN, CONFIG):
+        command("/usr/bin/systemctl", "try-reload-or-restart", SERVICE)
+
+
+def _renew(path, outdated, content):
     try:
-        text = path.read_text()
+        text = path.read_text(errors="surrogateescape")
     except FileNotFoundError:
-        return
-    if text.startswith(MARK) and text != DEPENDENCY:
-        temporary = path.with_suffix(".tmp")  # systemd solo lee los .conf.
-        temporary.write_text(DEPENDENCY)
-        temporary.chmod(0o644)
-        os.replace(temporary, path)
+        return False
+    if not outdated(text):
+        return False
+    temporary = path.with_suffix(".tmp")  # systemd solo lee los .conf.
+    temporary.write_text(content)
+    temporary.chmod(0o644)
+    os.replace(temporary, path)
+    return True
 
 
 def running(root=Path("/"), command=command):
@@ -484,6 +505,9 @@ class Installer:
             if not self.execute(*APT, *INSTALL):
                 raise Failure("install_failed")
             self._step("configure")
+        # En Debian 12 la papelera va en otro paquete, que samba solo recomienda.
+        if not any(self.root.glob(MODULE)) and not self.execute(*APT, *MODULES):
+            raise Failure("install_failed")
         # El paquete no debe haber cambiado la configuración.
         if self._read(CONF) != CONFIG or not self.execute("/usr/bin/testparm", "-s", str(self.root / CONF)):
             raise Failure("config_failed")

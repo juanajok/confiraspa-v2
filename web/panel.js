@@ -163,6 +163,7 @@ const names = {
   'amule-daemon.service': ['aMule', 'Sus descargas están detenidas.'],
   'sonarr.service': ['Sonarr', 'No buscará episodios nuevos.'],
   'radarr.service': ['Radarr', 'No buscará películas nuevas.'],
+  'confitura-trash.timer': ['Limpieza de la papelera', 'La papelera no se vaciará sola y ocupará cada vez más.'],
   'apt-daily.timer': ['Búsqueda de actualizaciones', 'La Raspberry no comprobará si hay actualizaciones.'],
   'apt-daily-upgrade.timer': ['Instalación de actualizaciones', 'Las actualizaciones automáticas no se instalarán.']
 };
@@ -996,6 +997,7 @@ async function previewInstall(id) {
   ui.instalacionTitulo.textContent = app.installed ? 'Cambiar la contraseña de ' + app.name : 'Instalar ' + app.name;
   ui.instalacionDetalle.textContent = 'Se compartirá ' + app.share + ' (' + app.path + ') con el usuario ' + app.user +
     '.\nSolo se podrá abrir desde tu red y con contraseña. Las copias no se comparten.' +
+    '\nLo que se borre desde la red se guarda 30 días en la carpeta «Papelera de Confitura».' +
     (app.installed ? '\nSe cerrarán las conexiones abiertas.' : '');
   ui.instalacionAviso.textContent = warnings.join('\n');
   ui.instalarApp.textContent = app.installed ? 'Cambiar contraseña' : 'Instalar ' + app.name;

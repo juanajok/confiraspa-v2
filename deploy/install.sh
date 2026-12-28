@@ -8,7 +8,7 @@ config=/etc/confitura
 units=/etc/systemd/system
 command=/usr/local/bin/confitura
 modules=(src/confitura/{__init__,__main__,account,apply,apps,backup,catalog,client,executor,formatting,jobs,mounts,release,server,settings,storage,system,update,wizard}.py src/confitura/VERSION)
-services=(deploy/confitura.service deploy/confitura-executor.{service,socket} deploy/confitura-{format,app,backup,backup-daily,update}.service deploy/confitura-backup-daily.timer)
+services=(deploy/confitura.service deploy/confitura-executor.{service,socket} deploy/confitura-{format,app,backup,backup-daily,update,trash}.service deploy/confitura-{backup-daily,trash}.timer)
 files=("${modules[@]}" web/{panel.html,horizonte.css,panel.css,panel.js} "${services[@]}" deploy/confitura deploy/confitura.conf deploy/52confitura-parches forge/catalog.json)
 for file in "${files[@]}"; do
     [[ -s "$file" ]] || { printf 'Falta %s\n' "$file" >&2; exit 1; }
@@ -16,7 +16,7 @@ done
 if [[ ${1:-} == --dry-run ]]; then
     printf 'Confitura %s\n' "$(<src/confitura/VERSION)"
     printf 'Simulación sin cambios. Se instalarían python3-aiohttp, openssl, iproute2, curl, fdisk, rsync y unattended-upgrades si faltan.\n'
-    printf 'Cuenta de sistema confitura-panel. Panel en %s, certificado en %s y unidades confitura, confitura-executor, confitura-format, confitura-app, confitura-backup y confitura-update en %s. HTTPS IPv4 en 8443.\n' "$dest" "$config" "$units"
+    printf 'Cuenta de sistema confitura-panel. Panel en %s, certificado en %s y unidades confitura, confitura-executor, confitura-format, confitura-app, confitura-backup, confitura-update y confitura-trash en %s. HTTPS IPv4 en 8443.\n' "$dest" "$config" "$units"
     printf 'Se activarían los parches de seguridad automáticos de Debian, sin reinicios automáticos.\n'
     printf 'Ejecutor root que solo aplica los ajustes, montajes, formateos, instalaciones y copias autorizados. Orden de terminal en %s.\n' "$command"
     exit 0
@@ -144,6 +144,7 @@ fi
 (cd "$dest" && python3 -BsE -c 'from confitura.apps import refresh; refresh()')
 systemctl daemon-reload
 systemctl enable confitura.service confitura-executor.service confitura-executor.socket
+systemctl enable --now confitura-trash.timer
 # systemd no reinicia un socket mientras su servicio lo usa. El bloqueo garantiza
 # que no hay ningún trabajo en marcha.
 systemctl stop confitura-executor.service confitura-executor.socket

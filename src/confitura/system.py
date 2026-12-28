@@ -214,7 +214,7 @@ def _interfaces():
 
 UNITS = ("confitura.service", "ssh.service", "smbd.service", "plexmediaserver.service",
          "transmission-daemon.service", "amule-daemon.service", "sonarr.service",
-         "radarr.service", "apt-daily.timer", "apt-daily-upgrade.timer")
+         "radarr.service", "confitura-trash.timer", "apt-daily.timer", "apt-daily-upgrade.timer")
 
 
 def unit_installed(root, name):

@@ -20,7 +20,7 @@ from pathlib import Path
 from .apply import command
 from .formatting import store
 from .jobs import Failure, Operation
-from .mounts import ROLES
+from .mounts import ROLES, TRASH
 
 UNIT = "confitura-backup.service"
 TIMER = "confitura-backup-daily.timer"
@@ -399,7 +399,7 @@ class Copier:
         self._prepare()
         library = self.base / SOURCES[LIBRARY][1:]
         # Un disco vacío por error acabaría desplazando las copias buenas.
-        if not set(os.listdir(library)) - {"lost+found"}:
+        if not set(os.listdir(library)) - {"lost+found", TRASH}:
             raise Failure("source_empty")
         self._prune(keep)
         partial = sorted(self.folder.glob("parcial-*"), reverse=True)
@@ -432,7 +432,7 @@ class Copier:
             destination.mkdir(parents=True)
             links = [f"--link-dest={folder / name}" for folder in bases if (folder / name).is_dir()]
             try:
-                code = self._rsync("--one-file-system", "--exclude=/lost+found",
+                code = self._rsync("--one-file-system", "--exclude=/lost+found", f"--exclude=/{TRASH}",
                                    # La unidad no puede crear dispositivos, y no son contenido.
                                    "--no-devices", "--no-specials", *links, "--",
                                    f"/proc/self/fd/{source}/", f"{destination}/", pass_fds=(source,))
