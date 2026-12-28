@@ -18,7 +18,7 @@ jobs:
       contents: read   # leer el código para analizarlo
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
       - name: Ejecutar ShellCheck
         # FIX 18.5: antes 'ludeeus/action-shellcheck@master' (rama mutable).
         # SECURITY: fijado al SHA del tag 2.0.0. El repo publica los tags sin
@@ -40,7 +40,7 @@ jobs:
       pull-requests: read
     steps:
       - name: Checkout (historial completo)
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0   # gitleaks escanea también el historial de commits
       - name: Ejecutar Gitleaks
