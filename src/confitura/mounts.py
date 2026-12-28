@@ -25,6 +25,17 @@ BIND_OPTIONS = "bind,noatime,nosuid,nodev,nofail"
 UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
+def source_check(path):
+    """Orden de systemd que comprueba que el montaje muestra la carpeta que debe."""
+    # SECURITY: un enlace dentro del volumen compartido haría que el montaje mostrara otra carpeta del
+    # equipo, como /etc. Se comprueba en cada arranque, antes de tocar permisos y de compartir nada.
+    return f"""root=$$(findmnt -nro FSROOT -M {path}); \
+case $$(findmnt -snro SOURCE -M {path}) in \
+/*) [ "$$root" = {BINDS[path][len(SHARED):]} ] && \
+[ "$$(findmnt -nro MAJ:MIN -M {path})" = "$$(findmnt -nro MAJ:MIN -M {SHARED})" ] ;; \
+*) [ "$$root" = / ] ;; esac"""
+
+
 def annotate(disks):
     """Añade a cada volumen el motivo por el que no se puede asignar, o None."""
     counts = Counter(v["uuid"] for d in disks for v in d["volumes"])

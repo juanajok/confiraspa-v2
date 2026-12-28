@@ -24,7 +24,7 @@ guest_apt() {
       -o APT::Architecture=arm64 -o Acquire::Languages=none "$@"
 }
 guest_apt update -o APT::Update::Error-Mode=any
-guest_apt -d -y --no-install-recommends install python3-aiohttp linux-image-arm64 samba smbclient unattended-upgrades
+guest_apt -d -y --no-install-recommends install python3-aiohttp linux-image-arm64 samba smbclient unattended-upgrades transmission-daemon
 if [[ ! -d bb ]]; then
     guest_apt download busybox-static
 fi

@@ -16,6 +16,7 @@ from pathlib import Path
 sys.path.insert(0, "/opt/confitura")
 from confitura.client import call as execute  # noqa: E402
 from samba import Samba  # noqa: E402
+from transmission import Transmission  # noqa: E402
 from update import Updates  # noqa: E402
 
 stage = sys.argv[1]
@@ -679,6 +680,7 @@ check_named()
 print("LAB_WIZARD", stage)
 if extra and stage == "setup":
     Samba(call, follow, outcome, request_change).setup()
+    Transmission(call, follow, outcome).run()
 elif extra and stage == "repeat":
     Samba(call, follow, outcome, request_change).works()
 assert data["memory"]["total_bytes"] > 0 and data["root_disk"]["total_bytes"] > 0

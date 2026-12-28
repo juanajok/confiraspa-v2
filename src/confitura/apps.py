@@ -1,4 +1,4 @@
-"""Instala aplicaciones del catálogo. Por ahora, solo Samba.
+"""Instala aplicaciones del catálogo: Samba y Transmission.
 
 Diseño en docs/ejecutor.md. El ejecutor valida la petición y la entrega a
 confitura-app.service, la única unidad que puede instalar paquetes.
@@ -17,12 +17,14 @@ import sys
 import tempfile
 import threading
 import time
+from collections import namedtuple
 from pathlib import Path
 
+from . import transmission
 from .apply import command
 from .formatting import execute, store
 from .jobs import Failure, Operation
-from .mounts import BINDS, NAMES, ROLES, SHARED, TRASH, assigned
+from .mounts import NAMES, ROLES, TRASH, assigned, source_check
 from .storage import inventory
 from .system import unit_installed
 
@@ -38,7 +40,7 @@ PASSWORD = re.compile(r"[!-~]([ -~]{8,62})[!-~]")
 FREE = 300 * 1024 * 1024
 
 # Aplicaciones que se pueden instalar y su nombre.
-APPS = {"samba": "Samba"}
+APPS = {"samba": "Samba", "transmission": "Transmission"}
 SHARE = ROLES["library"]
 USER = "familia"
 COMMENT = "Carpetas compartidas de Confitura"
@@ -87,13 +89,7 @@ PLAIN = f"""{MARK}
 """
 # PLAIN es la configuración de las versiones sin papelera: refresh la reconoce y la actualiza.
 CONFIG = PLAIN + RECYCLE
-# SECURITY: un enlace dentro del volumen compartido haría que el montaje mostrara otra carpeta del
-# equipo, como /etc. Se comprueba en cada arranque, antes de tocar permisos y de compartir nada.
-SOURCE_CHECK = f"""root=$$(findmnt -nro FSROOT -M {SHARE}); \
-case $$(findmnt -snro SOURCE -M {SHARE}) in \
-/*) [ "$$root" = {BINDS[SHARE][len(SHARED):]} ] && \
-[ "$$(findmnt -nro MAJ:MIN -M {SHARE})" = "$$(findmnt -nro MAJ:MIN -M {SHARED})" ] ;; \
-*) [ "$$root" = / ] ;; esac"""
+SOURCE_CHECK = source_check(SHARE)
 # Sin disco no arranca y al desconectarlo se detiene: nada se escribe en la SD. Si está
 # habilitado, arranca también al montar el disco: systemd no lo reintenta si este llega tarde.
 DEPENDENCY = f"""{MARK}
@@ -128,23 +124,34 @@ APT = ("/usr/bin/apt-get", "-q", "-y", "-o", "DPkg::Lock::Timeout=300", "-o", "D
 # --fix-broken permite repetir una instalación que se cortó con dependencias a medias.
 INSTALL = ("install", "--no-remove", "--no-install-recommends", "--fix-broken", "samba")
 UPGRADE = ("install", "--only-upgrade", "--no-remove", "--no-install-recommends", "samba")
+# RISK: remove conserva la configuración y las cuentas. purge las borraría: no se usa nunca.
+REMOVE = ("remove", "samba")
 MODULES = ("install", "--no-remove", "--no-install-recommends", "samba-vfs-modules")
 # Sin nombrar samba: así apt acepta terminar una actualización cortada entre dos bibliotecas.
 FIX = ("install", "--fix-broken", "--no-remove", "--no-install-recommends")
 CONFIGURE = ("/usr/bin/dpkg", "--force-confdef", "--force-confold", "--configure", "-a")
-# RISK: remove conserva la configuración y las cuentas. purge las borraría: no se usa nunca.
-REMOVE = ("remove", "samba")
+
+# role es la función de disco que necesita. files son los archivos que se restauran si falla.
+App = namedtuple("App", "id package service port role conf dropin dependency config")
+SPECS = {
+    "samba": App("samba", "samba", SERVICE, 445, "library", CONF, DROPIN, DEPENDENCY, CONFIG),
+    "transmission": App("transmission", transmission.PACKAGE, transmission.SERVICE, transmission.PORT,
+                        "downloads", transmission.CONF, transmission.DROPIN, transmission.DEPENDENCY,
+                        json.dumps(transmission.SETTINGS, sort_keys=True)),
+}
 
 
 # Vista previa, sin permisos especiales
 
 
-def status(root=Path("/")):
+def status(root=Path("/"), app="samba"):
     """absent, managed (la instaló Confitura) o foreign (instalada por otro medio)."""
-    if not unit_installed(root, SERVICE):
+    spec = SPECS[app]
+    if not unit_installed(root, spec.service):
         return "absent"
     try:
-        with open(root / CONF, encoding="utf-8", errors="replace") as stream:
+        # Los ajustes de Transmission son JSON y no admiten comentarios: la marca va en su unidad.
+        with open(root / (spec.conf if app == "samba" else spec.dropin), encoding="utf-8", errors="replace") as stream:
             return "managed" if stream.readline().rstrip("\n") == MARK else "foreign"
     except OSError:
         return "foreign"
@@ -152,7 +159,8 @@ def status(root=Path("/")):
 
 def refresh(root=Path("/"), command=command):
     """La llama el instalador: un Samba ya instalado recibe la unidad y la papelera de esta versión."""
-    _renew(root / DROPIN, lambda text: text.startswith(MARK) and text != DEPENDENCY, DEPENDENCY)
+    for spec in SPECS.values():
+        _renew(root / spec.dropin, lambda text: text.startswith(MARK) and text != spec.dependency, spec.dependency)
     # Solo si nadie la ha editado. Sin el módulo, el recurso dejaría de abrirse.
     if any(root.glob(MODULE)) and _renew(root / CONF, lambda text: text == PLAIN, CONFIG):
         command("/usr/bin/systemctl", "try-reload-or-restart", SERVICE)
@@ -172,25 +180,28 @@ def _renew(path, outdated, content):
     return True
 
 
-def running(root=Path("/"), command=command):
+def running(root=Path("/"), command=command, app="samba"):
     """None si no la gestiona Confitura."""
-    if status(root) != "managed":
+    if status(root, app) != "managed":
         return None
-    return command("/usr/bin/systemctl", "is-active", "--quiet", SERVICE)
+    return command("/usr/bin/systemctl", "is-active", "--quiet", SPECS[app].service)
 
 
 def in_use(root=Path("/"), command=command):
     """Funciones que está usando una aplicación en marcha: no se pueden cambiar."""
-    return {SHARE: APPS["samba"]} if running(root, command) else {}
+    return {ROLES[spec.role]: APPS[app] for app, spec in SPECS.items() if running(root, command, app)}
 
 
-def _warnings(root):
+def _warnings(root, app):
     found = []
     try:
         if re.search(r"^ENABLED=yes", (root / "etc/ufw/ufw.conf").read_text(), re.M):
-            found.append("El cortafuegos UFW está activo y puede bloquear Samba. Permite el puerto 445 desde tu red.")
+            found.append(f"El cortafuegos UFW está activo y puede bloquear {APPS[app]}. "
+                         f"Permite el puerto {SPECS[app].port} desde tu red.")
     except OSError:
         pass  # Sin UFW, o sin permiso para saberlo.
+    if app != "samba":
+        return found
     try:
         with os.scandir(root / SHARE[1:]) as content:
             if any(entry.name != "lost+found" and not entry.is_symlink()
@@ -215,22 +226,24 @@ def preview(app, disks, choices, root=Path("/")):
     if app not in APPS:
         raise ValueError
     errors = []
-    current = status(root)
+    spec = SPECS[app]
+    path, folder = ROLES[spec.role], NAMES[spec.role]
+    current = status(root, app)
     if current == "foreign":
-        errors.append("Samba ya está instalado por otro medio. Confitura no lo modifica.")
-    choice = choices.get("library")
+        errors.append(f"{APPS[app]} ya está instalado por otro medio. Confitura no lo modifica.")
+    choice = choices.get(spec.role)
     if disks is None:
         errors.append("No se han podido consultar los discos.")
     elif not choice:
-        errors.append("Asigna antes un disco a Biblioteca.")
-    elif not any(v["uuid"] == choice["uuid"] and SHARE in v["mounts"] for d in disks for v in d["volumes"]):
-        errors.append("El disco de Biblioteca no está conectado o no está montado.")
+        errors.append(f"Asigna antes un disco a {folder}.")
+    elif not any(v["uuid"] == choice["uuid"] and path in v["mounts"] for d in disks for v in d["volumes"]):
+        errors.append(f"El disco de {folder} no está conectado o no está montado.")
     if errors:
         return {"errors": errors, "warnings": [], "plan_id": None}
-    content = json.dumps([app, CONFIG, DEPENDENCY, current, choice], sort_keys=True).encode()
-    return {"errors": [], "warnings": _warnings(root), "name": APPS[app], "installed": current == "managed",
-            "share": NAMES["library"], "path": SHARE, "user": USER,
-            "plan_id": hashlib.sha256(content).hexdigest()}
+    content = json.dumps([app, spec.config, spec.dependency, current, choice], sort_keys=True).encode()
+    place = {"share": folder, "path": path} if app == "samba" else {"path": path + "/torrents", "port": spec.port}
+    return {"errors": [], "warnings": _warnings(root, app), "name": APPS[app], "installed": current == "managed",
+            **place, "user": USER, "plan_id": hashlib.sha256(content).hexdigest()}
 
 
 def valid_password(password):
@@ -265,7 +278,8 @@ class Install:
         if preview(params["app"], disks, self.assigned(disks or []), self.root)["plan_id"] != params["plan_id"]:
             raise Failure("plan_changed")
         # SECURITY: la contraseña solo pasa por memoria. La unidad borra el archivo al leerlo.
-        self._perform(job, step, {"action": "install", "password": params["password"]}, "install_failed")
+        self._perform(job, step, {"action": "install", "app": params["app"], "password": params["password"]},
+                      "install_failed")
 
     def _perform(self, job, step, request, interrupted):
         try:
@@ -278,7 +292,7 @@ class Install:
         result = self._result(job)
         if result.get("state") not in ("done", "failed"):
             # Sin resultado final, la unidad se detuvo a medias.
-            result = {**self._repair(job), "error": interrupted}
+            result = {**self._repair(job, request["app"]), "error": interrupted}
         if result.get("state") != "done":
             raise Failure(result["error"], result.get("recovery") or "manual")
 
@@ -288,14 +302,15 @@ class Install:
         self._start(job["id"])  # Si la unidad sigue en marcha, espera a que termine.
         result = self._result(job["id"])
         if result.get("state") not in ("done", "failed"):
-            result = {**self._repair(job["id"]), "error": "interrupted"}
+            app = (job.get("summary") or {}).get("app", "samba")
+            result = {**self._repair(job["id"], app), "error": "interrupted"}
         if result.get("state") == "done":
             return "succeeded", None, "not_needed"
         return "failed", result["error"], result.get("recovery") or "manual"
 
-    def _repair(self, job):
+    def _repair(self, job, app):
         self.state.mkdir(mode=0o700, exist_ok=True)
-        store(self.requests / "request.json", {"job": job, "action": "repair"})
+        store(self.requests / "request.json", {"job": job, "action": "repair", "app": app})
         self._start(job)
         result = self._result(job)
         return result if result.get("state") in ("done", "failed") else {}
@@ -341,23 +356,23 @@ class Manage(Install):
 
     def run(self, params, step, job):
         step("check")
-        self._perform(job, step, {"action": params["action"]}, "interrupted")
+        self._perform(job, step, {"action": params["action"], "app": params["app"]}, "interrupted")
 
 
 # Unidad confitura-app.service
 
 
-def listening():
+def listening(port=445):
     try:
-        socket.create_connection(("127.0.0.1", 445), timeout=10).close()
+        socket.create_connection(("127.0.0.1", port), timeout=10).close()
         return True
     except OSError:
         return False
 
 
-def package():
-    """Estado de samba según dpkg. absent si no está o solo quedan sus ajustes."""
-    result = subprocess.run(["/usr/bin/dpkg-query", "-W", "-f", "${db:Status-Status}", "samba"],
+def package(name="samba"):
+    """Estado del paquete según dpkg. absent si no está o solo quedan sus ajustes."""
+    result = subprocess.run(["/usr/bin/dpkg-query", "-W", "-f", "${db:Status-Status}", name],
                             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     return "absent" if result.returncode or result.stdout in ("not-installed", "config-files") else result.stdout
 
@@ -380,13 +395,21 @@ def share_folder(path):
         os.close(descriptor)
 
 
+def own(descriptor, user):
+    entry = pwd.getpwnam(user)
+    os.fchown(descriptor, entry.pw_uid, entry.pw_gid)
+
+
 class Installer:
-    def __init__(self, state, run=RUN, root=Path("/"), execute=execute, package=package, account=account,
-                 listening=listening, ismount=os.path.ismount, share_folder=share_folder,
-                 free=lambda: shutil.disk_usage("/").free, sleep=time.sleep):
+    def __init__(self, state, run=RUN, root=Path("/"), execute=execute, package=None, account=account,
+                 listening=None, ismount=os.path.ismount, share_folder=share_folder,
+                 free=lambda: shutil.disk_usage("/").free, sleep=time.sleep, own=own):
         self.state, self.requests, self.root = Path(state) / "app", Path(run), root
-        self.execute, self.package, self.account = execute, package, account
-        self.listening, self.ismount, self.share_folder, self.free = listening, ismount, share_folder, free
+        self.app, self.own = SPECS["samba"], own
+        self.execute, self.account = execute, account
+        self.package = package or (lambda: globals()["package"](self.app.package))
+        self.listening = listening or (lambda: globals()["listening"](self.app.port))
+        self.ismount, self.share_folder, self.free = ismount, share_folder, free
         self.sleep, self.journal = sleep, self.state / "journal.json"
 
     def main(self):
@@ -399,6 +422,7 @@ class Installer:
         self.result = {"job": request["job"], "state": "running", "step": "check",
                        "error": None, "recovery": "not_needed"}
         try:
+            self.app = SPECS[request.get("app", "samba")]
             if request["action"] == "repair":
                 self._repair()
             elif request["action"] in ACTIONS:
@@ -435,11 +459,11 @@ class Installer:
         self._step("check")
         # El de un intento anterior ya se usó. Describe un estado que puede haber cambiado.
         self.journal.unlink(missing_ok=True)
-        if status(self.root) == "foreign":
+        if status(self.root, self.app.id) == "foreign":
             raise Failure("app_foreign")
-        if not self.ismount(self.root / SHARE[1:]):
+        if not self._mounted():
             raise Failure("disk_missing")
-        if self.account() not in (None, COMMENT):
+        if self.app.id == "samba" and self.account() not in (None, COMMENT):
             raise Failure("account_exists")
         fresh = self.package() != "installed"
         if fresh:
@@ -449,11 +473,13 @@ class Installer:
                 raise Failure("no_space")
             self._step("download")
             self._download()
-        journal = {"job": self.result["job"], "action": "install", "active": not fresh and self._systemctl("is-active", "--quiet", SERVICE), "fresh": fresh,
-                   "files": {name: self._read(name) for name in (CONF, DROPIN)}}
+        journal = {"job": self.result["job"], "action": "install",
+                   "active": not fresh and self._systemctl("is-active", "--quiet", self.app.service),
+                   "fresh": fresh, "files": {name: self._read(name) for name in (self.app.conf, self.app.dropin)}}
         store(self.journal, journal)
         try:
-            self._change(password, fresh, journal)
+            change = self._change if self.app.id == "samba" else self._change_transmission
+            change(password, fresh, journal)
         except Exception as error:
             code = error.error if isinstance(error, Failure) else "internal"
             self._restoring()
@@ -466,7 +492,13 @@ class Installer:
             self.execute(*CONFIGURE)
         # Un repositorio ajeno caído no debe impedirlo: si faltan los paquetes, falla el paso siguiente.
         self.execute(*APT, "update")
-        self._fetch(INSTALL)
+        self._fetch(self._with_package(INSTALL))
+
+    def _with_package(self, command):
+        return (*command[:-1], self.app.package)
+
+    def _mounted(self):
+        return self.ismount(self.root / ROLES[self.app.role][1:])
 
     def _fetch(self, command):
         if not self.execute(*APT, "--simulate", *command):
@@ -531,15 +563,51 @@ class Installer:
             raise Failure("start_failed")
         self._verify()
 
+    def _change_transmission(self, password, fresh, journal):
+        self._step("install" if fresh else "configure")
+        # Va antes que el paquete: Debian lo arranca nada más instalarlo.
+        self._write(transmission.DROPIN, transmission.DEPENDENCY)
+        if fresh:
+            if not self.execute(*APT, *self._with_package(INSTALL)):
+                raise Failure("install_failed")
+            self._step("configure")
+        self._systemctl("daemon-reload")
+        # RISK: al detenerse reescribe sus ajustes. Si siguiera en marcha, pisaría los nuevos.
+        if not self._systemctl("stop", transmission.SERVICE) or self._systemctl("is-active", "--quiet", transmission.SERVICE):
+            raise Failure("stop_failed")
+        if not self.execute("/usr/bin/systemd-sysusers", "-", text=transmission.ACCOUNTS):
+            raise Failure("account_failed")
+        if not self._mounted():
+            raise Failure("disk_missing")
+        try:
+            for name in transmission.FOLDERS:
+                folder = self.root / transmission.SHARE[1:] / name
+                folder.mkdir(mode=0o755, exist_ok=True)
+                self.share_folder(folder)  # No sigue enlaces.
+        except (OSError, KeyError):
+            raise Failure("folder_failed")
+        try:
+            content = transmission.settings(self._read(transmission.CONF), password)
+        except ValueError:
+            raise Failure("config_failed")
+        self._write(transmission.CONF, content)
+        self._step("start")
+        if not self._systemctl("enable", transmission.SERVICE) or not self._systemctl("restart", transmission.SERVICE):
+            raise Failure("start_failed")
+        self._verify()
+
     def _undo(self, journal):
         """restored si queda como antes, repeat si los paquetes se quedan con Samba detenido y
         password si Samba sigue en marcha, quizá ya con la contraseña nueva."""
         try:
             present = self.package() != "absent"
+            service = self.app.service
             if present and not journal["active"]:
                 # Se conserva la configuración propia: identifica la instalación para repetirla.
-                self._systemctl("disable", "--now", SERVICE)
-                return "manual" if self._systemctl("is-active", "--quiet", SERVICE) else "repeat"
+                self._systemctl("disable", "--now", service)
+                return "manual" if self._systemctl("is-active", "--quiet", service) else "repeat"
+            if present and self.app.id == "transmission":
+                self._systemctl("stop", service)  # Antes de restaurar: al detenerse reescribe.
             for name, content in journal["files"].items():
                 if content is None:
                     (self.root / name).unlink(missing_ok=True)
@@ -548,7 +616,7 @@ class Installer:
             self._systemctl("daemon-reload")
             if not present:
                 return "restored"
-            if not self._systemctl("restart", SERVICE) or not self.listening():
+            if not self._systemctl("restart", service) or not self.listening():
                 return "manual"
             return "password" if journal.get("password") else "restored"
         except (OSError, subprocess.SubprocessError):
@@ -557,10 +625,10 @@ class Installer:
     def _manage(self, action):
         self._step("check")
         self.journal.unlink(missing_ok=True)
-        current = status(self.root)
+        current = status(self.root, self.app.id)
         if current != "managed":
             raise Failure("app_absent" if current == "absent" else "app_foreign")
-        if action == "start" and not self.ismount(self.root / SHARE[1:]):
+        if action == "start" and not self._mounted():
             raise Failure("disk_missing")
         if action == "update":
             if self.free() < FREE:
@@ -568,12 +636,12 @@ class Installer:
             self._step("download")
             # Sin índices nuevos diría que está al día sin saberlo.
             self._insist("update_unavailable", "-o", "APT::Update::Error-Mode=any", "update")
-            self._fetch(UPGRADE)
+            self._fetch(self._with_package(UPGRADE))
         # Comprueba las dependencias sin cambiar nada: no se arrastra a otros programas.
-        if action == "remove" and not self.execute("/usr/bin/dpkg", "--simulate", "--remove", "samba"):
+        if action == "remove" and not self.execute("/usr/bin/dpkg", "--simulate", "--remove", self.app.package):
             raise Failure("remove_blocked")
         journal = {"job": self.result["job"], "action": action,
-                   "active": self._systemctl("is-active", "--quiet", SERVICE)}
+                   "active": self._systemctl("is-active", "--quiet", self.app.service)}
         store(self.journal, journal)
         try:
             {"start": self._start, "stop": self._stop, "update": self._update, "remove": self._remove}[action](journal)
@@ -585,58 +653,66 @@ class Installer:
 
     def _start(self, journal):
         self._step("start")
-        if not self._systemctl("enable", SERVICE) or not self._systemctl("start", SERVICE):
+        if not self._systemctl("enable", self.app.service) or not self._systemctl("start", self.app.service):
             raise Failure("start_failed")
         self._verify()
 
     def _verify(self):
         self._step("verify")
-        if not self._systemctl("is-active", "--quiet", SERVICE) or not self.listening():
+        # Transmission avisa antes de atender su puerto.
+        for _ in range(15 if self.app.id == "transmission" else 0):
+            if self.listening():
+                break
+            self.sleep(2)
+        if not self._systemctl("is-active", "--quiet", self.app.service) or not self.listening():
             raise Failure("start_failed")
 
     def _stop(self, journal):
         """También lo deshabilita: si no, volvería al reiniciar o al montar el disco."""
         self._step("stop")
-        if not self._systemctl("disable", "--now", SERVICE) or self._systemctl("is-active", "--quiet", SERVICE):
+        service = self.app.service
+        if not self._systemctl("disable", "--now", service) or self._systemctl("is-active", "--quiet", service):
             raise Failure("stop_failed")
 
     def _update(self, journal):
         self._step("update")
-        previous = self._read(CONF)
-        done = self.execute(*APT, *UPGRADE)
-        if self._read(CONF) != previous:
+        # Transmission reescribe sus ajustes al reiniciarse: solo se protege la configuración de Samba.
+        previous = self._read(CONF) if self.app.id == "samba" else None
+        done = self.execute(*APT, *self._with_package(UPGRADE))
+        if previous is not None and self._read(CONF) != previous:
             self._write(CONF, previous)
         if not done:
             raise Failure("update_failed")
         self._systemctl("daemon-reload")
         if journal["active"]:
-            if not self._systemctl("restart", SERVICE):
+            if not self._systemctl("restart", self.app.service):
                 raise Failure("start_failed")
             self._verify()
         else:
-            self._systemctl("stop", SERVICE)  # El paquete puede arrancarlo al actualizarse.
+            self._systemctl("stop", self.app.service)  # El paquete puede arrancarlo al actualizarse.
 
     def _remove(self, journal):
         self._stop(journal)
         self._step("remove")
-        if not self.execute(*APT, *REMOVE) or self.package() == "installed":
+        if not self.execute(*APT, *self._with_package(REMOVE)) or self.package() == "installed":
             raise Failure("remove_failed")
         self._systemctl("daemon-reload")
 
     def _settle(self, journal):
         """Tras un fallo: running si sigue en marcha, repeat si queda detenido."""
+        service = self.app.service
         try:
             if journal["active"] and journal["action"] in ("start", "update"):
                 for _ in range(18):  # Al arrancar el equipo, el disco puede tardar en montarse.
-                    if self.ismount(self.root / SHARE[1:]):
-                        return "running" if self._systemctl("start", SERVICE) and self.listening() else "manual"
+                    if self._mounted():
+                        return "running" if self._systemctl("start", service) and self.listening() else "manual"
                     self.sleep(5)
                 return "disk"  # Sigue habilitado: vuelve al montar el disco.
             if journal["action"] == "update":
-                self._systemctl("stop", SERVICE)  # Sigue habilitado si lo estaba.
+                self._systemctl("stop", service)  # Sigue habilitado si lo estaba.
             else:
-                self._systemctl("disable", "--now", SERVICE)
-            return "manual" if self._systemctl("is-active", "--quiet", SERVICE) else "repeat"
+                self._systemctl("disable", "--now", service)
+            return "manual" if self._systemctl("is-active", "--quiet", service) else "repeat"
         except (OSError, subprocess.SubprocessError):
             return "manual"
 
@@ -653,14 +729,14 @@ class Installer:
         if action == "remove":
             self.execute(*CONFIGURE)
             if self.package() not in ("installed", "absent"):
-                self.execute(*APT, *REMOVE)  # Se cortó mientras borraba los archivos.
+                self.execute(*APT, *self._with_package(REMOVE))  # Se cortó mientras borraba los archivos.
             if self.package() == "absent":
                 self._systemctl("daemon-reload")
                 return
         elif action == "update":
             whole = self._complete()
             if self.package() != "installed":  # Se cortó al desempaquetarlo. La versión nueva está descargada.
-                whole = self.execute(*APT, *INSTALL)
+                whole = self.execute(*APT, *self._with_package(INSTALL))
         elif journal.get("fresh"):
             self.execute(*CONFIGURE)
         recovery = self._undo(journal) if action == "install" else self._settle(journal)
@@ -671,8 +747,12 @@ class Installer:
 
     def _read(self, name):
         """Conserva cualquier contenido, también el que no sea UTF-8 o use saltos de Windows."""
+        # SECURITY: la cuenta de Transmission puede escribir en la carpeta de sus ajustes. Un enlace
+        # haría que root copiara ahí cualquier archivo del sistema.
+        flags = os.O_NOFOLLOW if name == transmission.CONF else 0
         try:
-            with open(self.root / name, encoding="utf-8", errors="surrogateescape", newline="") as stream:
+            with open(self.root / name, encoding="utf-8", errors="surrogateescape", newline="",
+                      opener=lambda path, mode: os.open(path, mode | flags)) as stream:
                 return stream.read()
         except FileNotFoundError:
             return None
@@ -684,7 +764,11 @@ class Installer:
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8", errors="surrogateescape", newline="") as stream:
                 stream.write(content)
-                os.fchmod(stream.fileno(), 0o644)
+                if name == transmission.CONF:  # Lleva el resumen de la contraseña.
+                    self.own(stream.fileno(), transmission.ACCOUNT)
+                    os.fchmod(stream.fileno(), 0o600)
+                else:
+                    os.fchmod(stream.fileno(), 0o644)
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary, path)
@@ -694,35 +778,44 @@ class Installer:
 
 
 # Textos para la terminal. El panel tiene los suyos en panel.js.
-ERRORS = {
-    "plan_changed": "El disco o Samba han cambiado desde la vista previa. Vuelve a empezar.",
-    "app_foreign": "Samba ya está instalado por otro medio. Confitura no lo modifica.",
-    "disk_missing": "El disco de Biblioteca no está montado.",
-    "account_exists": f"Ya existe en el equipo un usuario llamado {USER} que no es de Confitura.",
-    "port_busy": "Otro programa usa ya el puerto 445.",
-    "no_space": "No hay espacio suficiente en el disco del sistema. Hacen falta 300 MB.",
-    "packages_unavailable": "No se encuentran los paquetes de Samba o entran en conflicto con otros instalados. "
-                            "Revisa la conexión a Internet.",
-    "download_failed": "No se han podido descargar los paquetes. Revisa la conexión a Internet. "
-                       "Si el equipo se está actualizando, espera a que termine.",
-    "install_failed": "La instalación de los paquetes no ha terminado.",
-    "config_failed": "La configuración de Samba no es la esperada.",
-    "account_failed": "No se ha podido crear la cuenta de las carpetas compartidas.",
-    "folder_failed": "No se ha podido preparar la carpeta Biblioteca.",
-    "start_failed": "Samba no arranca. Revisa sudo journalctl -u smbd.service -n 50",
-    "save_failed": "No se ha podido guardar la petición.",
-    "app_absent": "Samba no está instalado.",
-    "stop_failed": "Samba no se detiene.",
-    "update_unavailable": "No se han podido consultar las actualizaciones. Revisa la conexión a Internet. "
-                          "Si el equipo se está actualizando, espera a que termine.",
-    "update_failed": "La actualización de los paquetes no ha terminado.",
-    "remove_blocked": "Otro programa instalado necesita Samba. Desinstálalo antes.",
-    "remove_failed": "No se ha podido desinstalar.",
-}
-RECOVERY = {"repeat": "Samba ha quedado detenido. Puedes repetir la operación.",
-            "running": "Samba sigue en marcha.",
-            "disk": "Samba volverá a arrancar cuando se monte el disco de Biblioteca.",
-            "password": "Samba sigue en marcha, pero la contraseña puede ser ya la nueva. Repite el cambio."}
+def errors(app="samba"):
+    name, spec = APPS[app], SPECS[app]
+    return {
+        "plan_changed": f"El disco o {name} han cambiado desde la vista previa. Vuelve a empezar.",
+        "app_foreign": f"{name} ya está instalado por otro medio. Confitura no lo modifica.",
+        "disk_missing": f"El disco de {NAMES[spec.role]} no está montado.",
+        "account_exists": f"Ya existe en el equipo un usuario llamado {USER} que no es de Confitura.",
+        "port_busy": f"Otro programa usa ya el puerto {spec.port}.",
+        "no_space": "No hay espacio suficiente en el disco del sistema. Hacen falta 300 MB.",
+        "packages_unavailable": f"No se encuentran los paquetes de {name} o entran en conflicto con otros instalados. "
+                                "Revisa la conexión a Internet.",
+        "download_failed": "No se han podido descargar los paquetes. Revisa la conexión a Internet. "
+                           "Si el equipo se está actualizando, espera a que termine.",
+        "install_failed": "La instalación de los paquetes no ha terminado.",
+        "config_failed": f"La configuración de {name} no es la esperada.",
+        "account_failed": "No se ha podido preparar la cuenta.",
+        "folder_failed": f"No se ha podido preparar la carpeta {NAMES[spec.role]}.",
+        "start_failed": f"{name} no arranca. Revisa sudo journalctl -u {spec.service} -n 50",
+        "save_failed": "No se ha podido guardar la petición.",
+        "app_absent": f"{name} no está instalado.",
+        "stop_failed": f"{name} no se detiene.",
+        "update_unavailable": "No se han podido consultar las actualizaciones. Revisa la conexión a Internet. "
+                              "Si el equipo se está actualizando, espera a que termine.",
+        "update_failed": "La actualización de los paquetes no ha terminado.",
+        "remove_blocked": f"Otro programa instalado necesita {name}. Desinstálalo antes.",
+        "remove_failed": "No se ha podido desinstalar.",
+    }
+
+
+def recoveries(app="samba"):
+    name, disk = APPS[app], NAMES[SPECS[app].role]
+    return {"repeat": f"{name} ha quedado detenido. Puedes repetir la operación.",
+            "running": f"{name} sigue en marcha.",
+            "disk": f"{name} volverá a arrancar cuando se monte el disco de {disk}.",
+            "password": f"{name} sigue en marcha, pero la contraseña puede ser ya la nueva. Repite el cambio."}
+
+
+ERRORS, RECOVERY = errors(), recoveries()
 
 
 if __name__ == "__main__":

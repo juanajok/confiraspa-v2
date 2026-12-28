@@ -123,10 +123,13 @@ def install(options):
         print(f"{result['name']} ya está instalado. Se repetirá la configuración con la contraseña nueva.")
     else:
         print(f"Se instalará {result['name']} desde los repositorios de este equipo.")
-    print(f"Compartirá {result['path']} con el usuario {result['user']}, solo en tu red.")
+    if options.app == "samba":
+        print(f"Compartirá {result['path']} con el usuario {result['user']}, solo en tu red.")
+    else:
+        print(f"Descargará en {result['path']}. La interfaz web pedirá el usuario {result['user']} y solo admite tu red.")
     for text in result["warnings"]:
         print("Aviso:", text)
-    print("Elige una contraseña para las carpetas, distinta de la de Confitura.")
+    print("Elige una contraseña, distinta de la de Confitura.")
     print("De 10 a 64 caracteres, sin tildes ni eñes.")
     try:
         password = getpass.getpass("Contraseña: ")
@@ -140,16 +143,26 @@ def install(options):
     print("Instalando. Puede tardar varios minutos.")
     answer = call("app.install", {"app": options.app, "plan_id": result["plan_id"], "password": password},
                   str(uuid.uuid4()))
-    return finish(answer, f"{result['name']} está listo. Abre \\\\IP-DE-LA-RASPBERRY\\{result['share']} en Windows o "
-                  f"smb://IP-DE-LA-RASPBERRY/{result['share']} en Mac, con el usuario {result['user']}. "
-                  "Lo que se borre desde la red se guarda 30 días en «Papelera de Confitura».",
-                  apps.ERRORS, {**RECOVERY, **apps.RECOVERY})
+    if options.app == "samba":
+        ready = (f"{result['name']} está listo. Abre \\\\IP-DE-LA-RASPBERRY\\{result['share']} en Windows o "
+                 f"smb://IP-DE-LA-RASPBERRY/{result['share']} en Mac, con el usuario {result['user']}. "
+                 "Lo que se borre desde la red se guarda 30 días en «Papelera de Confitura».")
+    else:
+        ready = (f"{result['name']} está listo. Abre http://IP-DE-LA-RASPBERRY:{result['port']}/ en tu navegador, "
+                 f"con el usuario {result['user']}.")
+    return finish(answer, ready, apps.errors(options.app), {**RECOVERY, **apps.recoveries(options.app)})
 
 
-DONE = {"start": "Samba está en marcha.",
-        "stop": "Samba está detenido y seguirá así al reiniciar. Para volver a usarlo: sudo confitura iniciar samba",
-        "update": "Samba está actualizado.",
-        "remove": "Samba está desinstalado. Tus archivos, la configuración y la cuenta familia se conservan."}
+def done(app, action):
+    name = apps.APPS[app]
+    return {"start": f"{name} está en marcha.",
+            "stop": f"{name} está detenido y seguirá así al reiniciar. Para volver a usarlo: sudo confitura iniciar {app}",
+            "update": f"{name} está actualizado.",
+            "remove": f"{name} está desinstalado. {KEPT[app]}"}[action]
+
+
+KEPT = {"samba": "Tus archivos, la configuración y la cuenta familia se conservan.",
+        "transmission": "Tus descargas y la configuración se conservan."}
 MANAGE = {"iniciar": "start", "detener": "stop", "actualizar": "update", "desinstalar": "remove"}
 
 
@@ -158,11 +171,11 @@ def manage(options):
         return update_confitura()
     call("job.list")  # Comprueba el permiso antes de preguntar nada.
     action = MANAGE[options.command]
-    current = apps.status()
+    current = apps.status(app=options.app)
     if current != "managed":
-        return warn(apps.ERRORS["app_absent" if current == "absent" else "app_foreign"])
+        return warn(apps.errors(options.app)["app_absent" if current == "absent" else "app_foreign"])
     if action == "remove":
-        print("Se desinstalará Samba. Tus archivos, la configuración y la cuenta familia se conservan.")
+        print(f"Se desinstalará {apps.APPS[options.app]}. {KEPT[options.app]}")
         try:
             if input("¿Continuar? [s/N] ").strip().lower() not in ("s", "si", "sí"):
                 print("No se ha cambiado nada.")
@@ -172,7 +185,8 @@ def manage(options):
     if action in ("update", "remove"):
         print("Puede tardar varios minutos.")
     answer = call("app.manage", {"app": options.app, "action": action}, str(uuid.uuid4()))
-    return finish(answer, DONE[action], apps.ERRORS, {**RECOVERY, **apps.RECOVERY})
+    return finish(answer, done(options.app, action), apps.errors(options.app),
+                  {**RECOVERY, **apps.recoveries(options.app)})
 
 
 def moment(value):
@@ -298,7 +312,7 @@ def applications(options):
         return 0
     disks = inventory()
     result = catalog.plan(list(dict.fromkeys(options.apps)), options.copias, disks, assigned(disks or []))
-    print("Vista previa. Por ahora Confitura solo instala Samba, con sudo confitura instalar samba")
+    print("Vista previa. Confitura instala Samba y Transmission, con sudo confitura instalar samba o transmission")
     for app in result["apps"]:
         print(f"{app['name']}: " + ("ya está instalada" if app["installed"] else f"se instalaría desde {app['source']}")
               + (f". Hace falta para {', '.join(app['required_by'])}" if app["required_by"] else ""))
@@ -415,15 +429,15 @@ def main(arguments=None):
     command.add_argument("apps", nargs="*", metavar="APLICACIÓN", help="por ejemplo sonarr")
     command.add_argument("--copias", action="store_true", help="incluye la copia local diaria")
     command = commands.add_parser("instalar", help="instala una aplicación o cambia su contraseña",
-                                  description="Pide la contraseña de las carpetas compartidas.")
-    command.add_argument("app", choices=list(apps.APPS), help="por ahora, solo samba")
+                                  description="Pide la contraseña de la aplicación.")
+    command.add_argument("app", choices=list(apps.APPS), help="samba o transmission")
     commands.add_parser("version", help="muestra la versión de Confitura")
     for name, text in (("iniciar", "inicia una aplicación detenida"), ("detener", "la detiene, también al reiniciar"),
                        ("actualizar", "instala su última versión"),
                        ("desinstalar", "la quita y conserva tus archivos y su configuración")):
         own = ["confitura"] if name == "actualizar" else []
         commands.add_parser(name, help=text).add_argument(
-            "app", choices=[*apps.APPS, *own], help="samba o confitura" if own else "por ahora, solo samba")
+            "app", choices=[*apps.APPS, *own], help="samba, transmission o confitura" if own else "samba o transmission")
     command = commands.add_parser("copias", help="muestra, programa o hace copias de la Biblioteca",
                                   description="Sin opciones muestra las copias y su estado.")
     group = command.add_mutually_exclusive_group()

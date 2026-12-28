@@ -610,7 +610,7 @@ class AppTests(unittest.TestCase):
         def run(passwords, answer):
             typed = iter(passwords)
             with (patch.object(terminal, "inventory", self.world.disks), patch.object(terminal, "assigned", lambda _: CHOICE),
-                  patch.object(terminal.apps, "status", lambda root=None: "absent"),
+                  patch.object(terminal.apps, "status", lambda *_: "absent"),
                   patch.object(terminal.getpass, "getpass", lambda _: next(typed)),
                   patch.object(terminal, "call", side_effect=answer) as called,
                   redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err):
@@ -633,7 +633,7 @@ class AppTests(unittest.TestCase):
 
     def test_terminal_manage(self):
         def run(command, current="managed", typed="s", answer=({"job": {"state": "succeeded"}},)):
-            with (patch.object(terminal.apps, "status", lambda root=None: current),
+            with (patch.object(terminal.apps, "status", lambda *_, **__: current),
                   patch("builtins.input", lambda _: typed),
                   patch.object(terminal, "call", side_effect=[{}, *answer]) as called,
                   redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err):
@@ -643,7 +643,7 @@ class AppTests(unittest.TestCase):
         for command, action in terminal.MANAGE.items():
             code, text, sent = run(command)
             self.assertEqual((code, sent), (0, [("app.manage", {"app": "samba", "action": action})]))
-            self.assertIn(terminal.DONE[action], text)
+            self.assertIn(terminal.done("samba", action), text)
             self.assertEqual(run(command, "absent")[::2], (1, []))
             self.assertEqual(run(command, "foreign")[::2], (1, []))
         self.assertEqual(run("desinstalar", typed="n")[::2], (0, []))

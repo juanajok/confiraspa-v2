@@ -205,7 +205,7 @@
     <section class="almacen" id="aplicaciones">
       <h2>Aplicaciones</h2>
       <div id="eleccion">
-      <p>Elige qué quieres tener en el servidor y comprueba qué haría falta. Por ahora Confitura solo instala Samba, las carpetas compartidas.</p>
+      <p>Elige qué quieres tener en el servidor y comprueba qué haría falta. Por ahora Confitura instala Samba, las carpetas compartidas, y Transmission, para descargas.</p>
       <button class="btn sec" id="consultarCatalogo">Ver aplicaciones</button>
       <form id="catalogo" hidden>
         <fieldset><legend>Empieza con un perfil</legend><div class="casillas" id="perfiles"></div></fieldset>
@@ -220,15 +220,15 @@
         <p id="instalacionDetalle"></p>
         <p id="instalacionAviso"></p>
         <div class="campos">
-          <div class="campo"><label for="claveApp">Contraseña de las carpetas</label><input id="claveApp" type="password" minlength="10" maxlength="64" autocomplete="new-password" aria-describedby="claveAppAyuda" required><span class="ayuda" id="claveAppAyuda">De 10 a 64 caracteres, sin tildes ni eñes. Tiene que ser distinta de la de Confitura.</span></div>
+          <div class="campo"><label for="claveApp" id="claveEtiqueta">Contraseña de las carpetas</label><input id="claveApp" type="password" minlength="10" maxlength="64" autocomplete="new-password" aria-describedby="claveAppAyuda" required><span class="ayuda" id="claveAppAyuda">De 10 a 64 caracteres, sin tildes ni eñes. Tiene que ser distinta de la de Confitura.</span></div>
           <div class="campo"><label for="repetirApp">Repite la contraseña</label><input id="repetirApp" type="password" maxlength="64" autocomplete="new-password" required></div>
         </div>
         <button class="btn pri" id="instalarApp"></button>
         <button class="btn sec" type="button" id="cancelarInstalacion">Cancelar</button>
       </form>
       <div id="retirada" hidden>
-        <h3>Desinstalar Samba</h3>
-        <p>Las carpetas dejarán de verse en la red. Tus archivos, la configuración y la cuenta se conservan. Si lo instalas otra vez, tendrás que elegir una contraseña.</p>
+        <h3 id="retiradaTitulo">Desinstalar Samba</h3>
+        <p id="retiradaTexto"></p>
         <button class="btn pri" type="button" id="desinstalar">Desinstalar Samba</button>
         <button class="btn sec" type="button" id="cancelarRetirada">Cancelar</button>
       </div>

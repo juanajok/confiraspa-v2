@@ -260,6 +260,18 @@ El ejecutor la deja en `/run/confitura-app`, en memoria y legible solo por root.
 - **Interrupciones.** Se terminan los paquetes a medias. Una actualización cortada deja Samba en marcha si lo estaba. `disk` indica que volverá cuando se monte su disco. Una desinstalación que ya había quitado el paquete se da por terminada.
 - La versión anterior no se guarda. Una actualización que empeore Samba no se puede deshacer desde Confitura.
 
+## Instalar Transmission
+
+Usa los mismos pasos, trabajos y unidad que Samba. Cambia lo siguiente.
+
+- **Disco.** Necesita Descargas. Con Transmission en marcha no se puede cambiar su disco, y se detiene si se desconecta.
+- **Cuenta.** La crea el paquete, `debian-transmission`. Confitura la añade a `confitura-datos` y prepara `torrents`, `torrents/completos` y `torrents/temp` sin seguir enlaces ni tocar lo que contienen.
+- **Ajustes.** `settings.json` es JSON: la marca de Confitura va en la unidad complementaria. Se detiene el servicio antes de escribirlo, porque al pararse lo reescribe. Se conservan los ajustes que Confitura no decide.
+- **Contraseña.** Se guarda ya cifrada, con el formato SHA-1 con sal del programa, en un archivo que solo leen su cuenta y su grupo. La interfaz va por HTTP.
+- **Aislamiento.** La interfaz permite cambiar carpetas y configurar un programa que se ejecute al terminar. La unidad deja el sistema de solo lectura (`ProtectSystem=strict`) salvo Descargas y sus propios ajustes. Cada instalación desactiva el programa al terminar.
+- **Red.** Puerto 9091 con contraseña y solo desde redes privadas. No se abren puertos en el router.
+- **Contraseña anterior.** Si falla un cambio y estaba en marcha, se recuperan los ajustes anteriores y su contraseña.
+
 ## Copias locales
 
 Cada copia es una carpeta con fecha en `/media/Backup/Confitura`, legible solo por root. Dentro está la Biblioteca completa. Lo que no ha cambiado se enlaza con la copia anterior y no ocupa otra vez.
