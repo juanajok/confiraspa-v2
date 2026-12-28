@@ -13,18 +13,18 @@ export LD_LIBRARY_PATH="$PWD/tools/usr/lib/x86_64-linux-gnu"
 export PATH="$PWD/tools/usr/bin:$PATH"
 mkdir -p payload/{web,src/confitura,deploy,debs,forge}
 cp "$repo"/web/{panel.html,panel.js,panel.css,horizonte.css} payload/web/
-cp "$repo"/src/confitura/{__init__,__main__,account,apps,backup,catalog,client,executor,formatting,jobs,mounts,release,server,settings,storage,system,update,wizard,apply}.py "$repo"/src/confitura/VERSION payload/src/confitura/
+cp "$repo"/src/confitura/{__init__,__main__,account,apps,backup,catalog,client,executor,formatting,jobs,mounts,release,server,settings,storage,system,transmission,update,wizard,apply}.py "$repo"/src/confitura/VERSION payload/src/confitura/
 cp "$repo"/deploy/{install.sh,confitura,confitura.service,confitura-executor.service,confitura-executor.socket,confitura-format.service,confitura-app.service,confitura-backup.service,confitura-backup-daily.service,confitura-backup-daily.timer,confitura-update.service,confitura-trash.service,confitura-trash.timer,confitura.conf,52confitura-parches,package.sh} payload/deploy/
 cp "$repo"/forge/catalog.json payload/forge/
 cp "$repo"/LICENSE payload/
-cp "$repo"/lab/{check.py,samba.py,update.py,guest.sh,probe.py,slow.py} payload/
+cp "$repo"/lab/{check.py,samba.py,transmission.py,update.py,guest.sh,probe.py,slow.py} payload/
 for package in debs/*.deb; do
     if [[ $package == */linux-image* ]]; then continue; fi
     name=${package##*/}
     # apt descodifica %3a en las rutas file: y no encontraría el archivo.
     cp "$package" "payload/debs/${name/\%3a/.}"
 done
-ls payload/debs/samba_*.deb payload/debs/unattended-upgrades_*.deb >/dev/null || { echo 'Faltan paquetes. Ejecuta bash lab/packages.sh.' >&2; exit 1; }
+ls payload/debs/samba_*.deb payload/debs/unattended-upgrades_*.deb payload/debs/transmission-daemon_*.deb >/dev/null || { echo 'Faltan paquetes. Ejecuta bash lab/packages.sh.' >&2; exit 1; }
 chmod 644 payload/debs/*.deb
 # Dos versiones posteriores de ensayo, con todas sus bibliotecas, para probar la actualización.
 for lab in lab1 lab2; do

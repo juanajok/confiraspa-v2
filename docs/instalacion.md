@@ -18,7 +18,7 @@ La simulación no comprueba el hardware, la red ni los permisos. Para instalar e
 sudo bash deploy/install.sh
 ```
 
-El script instala python3-aiohttp, OpenSSL, curl e iproute2 si hacen falta. Copia el panel a `/opt/confitura`, guarda el certificado y el resumen del código en `/etc/confitura` y habilita `confitura.service`. El panel usa la cuenta de sistema dedicada `confitura-panel`, sin inicio de sesión, para que D-Bus pueda identificarlo incluso en Raspberry Pi OS Lite. La cuenta de administración se guarda en `/var/lib/confitura/admin.sqlite` con un verificador scrypt. También instala `confitura-executor.service`, un proceso root separado que aplica los cambios autorizados. En esta versión gestiona los montajes de Biblioteca, Descargas y Copias, el formateo de discos y la instalación y gestión de Samba. Solo root y el panel pueden usar su socket, `/run/confitura-executor.sock`. Guarda el historial en `/var/lib/confitura-executor`. Con `sudo confitura trabajos` se consulta por SSH. [Diseño y límites](ejecutor.md).
+El script instala python3-aiohttp, OpenSSL, curl e iproute2 si hacen falta. Copia el panel a `/opt/confitura`, guarda el certificado y el resumen del código en `/etc/confitura` y habilita `confitura.service`. El panel usa la cuenta de sistema dedicada `confitura-panel`, sin inicio de sesión, para que D-Bus pueda identificarlo incluso en Raspberry Pi OS Lite. La cuenta de administración se guarda en `/var/lib/confitura/admin.sqlite` con un verificador scrypt. También instala `confitura-executor.service`, un proceso root separado que aplica los cambios autorizados. En esta versión gestiona los montajes de Biblioteca, Descargas y Copias, el formateo de discos y la instalación y gestión de Samba y Transmission. Solo root y el panel pueden usar su socket, `/run/confitura-executor.sock`. Guarda el historial en `/var/lib/confitura-executor`. Con `sudo confitura trabajos` se consulta por SSH. [Diseño y límites](ejecutor.md).
 
 El script no ejecuta las etapas de Confiraspa ni modifica el cortafuegos.
 
@@ -36,7 +36,7 @@ Al crear la cuenta se abre un asistente con cuatro pasos. Todos son opcionales: 
 1. **Ajustes.** Nombre del equipo y zona horaria. Propone la zona de tu navegador. «Continuar» los guarda.
 2. **Discos.** [Formatear](#formatear-un-disco) y [asignar](#asignar-los-discos). Cada cambio se confirma en este paso.
 3. **Aplicaciones.** Elige un perfil o marca lo que quieras. No se instala nada todavía.
-4. **Revisión.** Muestra cómo ha quedado todo y permite [instalar Samba](#instalar-samba). El resto de aplicaciones aún no se instala desde Confitura.
+4. **Revisión.** Muestra cómo ha quedado todo y permite [instalar Samba](#instalar-samba). [Transmission](#instalar-transmission) se instala después, desde «Aplicaciones». El resto de aplicaciones aún no se instala desde Confitura.
 
 Si cierras la página, falla algo o se apaga la Raspberry, el asistente sigue por el mismo paso cuando vuelvas a entrar. Al terminar se puede abrir otra vez con «Abrir el asistente». Recorrerlo de nuevo no repite lo que ya está hecho.
 
@@ -147,7 +147,7 @@ No modifiques archivos dentro de una copia: pueden estar enlazados con las demá
 
 ## Elegir aplicaciones
 
-La selección es una vista previa. Solo se guarda la que haces en el [asistente](#primeros-pasos). Por ahora Confitura solo instala [Samba](#instalar-samba).
+La selección es una vista previa. Solo se guarda la que haces en el [asistente](#primeros-pasos). Por ahora Confitura instala [Samba](#instalar-samba) y [Transmission](#instalar-transmission).
 
 1. En «Aplicaciones», pulsa «Ver aplicaciones» y elige un perfil. Puedes ajustarlo o dejarlo vacío.
 2. Pulsa «Ver qué hace falta». Verás qué se instalaría, qué se añade porque otra aplicación lo necesita, qué discos faltan por asignar y qué datos se conservan al desinstalar.
@@ -207,6 +207,31 @@ Para ver por qué ha fallado
 ```bash
 sudo journalctl -u confitura-app.service -u smbd.service -n 50 --no-pager
 ```
+
+## Instalar Transmission
+
+Transmission descarga torrents en el disco de Descargas y se maneja desde el navegador. Esta función se ha probado en QEMU y todavía no en una placa física. Necesita conexión a Internet y un disco asignado a Descargas.
+
+1. En «Aplicaciones», elige Transmission, pulsa «Ver qué hace falta» y después «Instalar Transmission…».
+2. Escribe dos veces una contraseña de 10 a 64 caracteres, distinta de la de Confitura.
+3. Al terminar, abre `http://IP:9091/`. El usuario es `familia`.
+
+Por SSH
+
+```bash
+sudo confitura instalar transmission
+```
+
+- Las descargas quedan en `/media/Descargas/torrents/completos` y, mientras no terminan, en `torrents/temp`.
+- **Todavía no se ven desde las carpetas compartidas.** Samba solo comparte Biblioteca.
+- **La interfaz usa HTTP, sin cifrar.** Úsala solo en tu red y no repitas una contraseña importante. No abras el puerto 9091 en el router.
+- Confitura no abre puertos en el router. Sin abrir el 51413, algunas descargas pueden ir más lentas.
+- Si usas UFW, permite el puerto 9091 desde tu red.
+- Para cambiar la contraseña, repite la instalación. Se conservan otros ajustes, como los límites de velocidad. Las carpetas, el puerto y la seguridad vuelven a los de Confitura.
+- Si Transmission ya estaba instalado por otro medio, Confitura no lo modifica.
+- Si se desconecta el disco, se detiene. Vuelve al montarlo de nuevo. Para cambiar de disco, detenlo antes.
+
+Se detiene, inicia, actualiza y desinstala como Samba, con `sudo confitura detener transmission` y las demás órdenes. Al desinstalarlo se conservan las descargas y la configuración.
 
 ## Parches de seguridad
 

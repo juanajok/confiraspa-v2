@@ -642,12 +642,32 @@ async function test() {
   assert.match(ui.trabajoApps.textContent, /Actualizando Samba: ha fallado[^]*sigue en marcha/);
   // Los códigos de error y recuperación del servidor tienen texto en el panel.
   const source = fs.readFileSync(path.join(__dirname, '../src/confitura/apps.py'), 'utf8');
-  for (const block of ['ERRORS', 'RECOVERY']) {
-    const [, body] = source.match(new RegExp('^' + block + ' = \\{([^]*?)\\}$', 'm'));
+  for (const block of [/def errors[^]*?return \{([^]*?)\n    \}/, /def recoveries[^]*?return \{([^]*?\.")\}/]) {
+    const [, body] = source.match(block);
     for (const [, code] of body.matchAll(/"([a-z_]+)":/g)) {
-      assert.match(read('panel.js'), new RegExp('\\b' + code + ': \''), code);
+      assert.match(read('panel.js'), new RegExp('\\b' + code + ': (\'|name)'), code);
     }
   }
+  // Transmission usa el mismo formulario y seguimiento con sus propios textos.
+  const downloads = {...app, id: 'transmission', name: 'Transmission', status: 'managed', installed: true, running: true};
+  appJobs = [{id: 'j12', operation: 'app.install', summary: {app: 'transmission'}, state: 'succeeded', finished_at: 4}];
+  await openCatalog();
+  assert.match(ui.trabajoApps.textContent, /Transmission está listo[^]*http:\/\/192\.168\.1\.5:9091\/[^]*familia/);
+  await reviewApps(200, {apps: [downloads], roles: [], kept: [], backup: null});
+  replies.push([200, {errors: [], warnings: [], plan_id: 't1', name: 'Transmission', installed: true,
+    path: '/media/Descargas/torrents', port: 9091, user: 'familia'}]);
+  await control('Repetir o cambiar contraseña…').onclick();
+  assert.match(ui.instalacionDetalle.textContent, /\/media\/Descargas\/torrents[^]*9091[^]*sin cifrar/);
+  assert.doesNotMatch(ui.instalacionDetalle.textContent, /Papelera/);
+  assert.equal(ui.claveEtiqueta.textContent, 'Contraseña de Transmission');
+  control('Desinstalar…').onclick();
+  assert.equal(ui.retiradaTitulo.textContent, 'Desinstalar Transmission');
+  assert.match(ui.retiradaTexto.textContent, /descargas se detendrán/);
+  ui.cancelarRetirada.onclick();
+  appJobs = [{id: 'j13', operation: 'app.manage', summary: {app: 'transmission', action: 'start'}, state: 'failed',
+    error: 'disk_missing', recovery: 'not_needed', finished_at: 5}];
+  await openCatalog();
+  assert.match(ui.trabajoApps.textContent, /Iniciando Transmission: ha fallado[^]*disco de Descargas/);
   // Una lectura automática lenta no bloquea los botones; salir la interrumpe.
   replies.push([200, {}, true], [0]);
   poll();

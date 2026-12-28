@@ -476,53 +476,63 @@ const appSteps = {check: 'Revisando el disco', download: 'Descargando los paquet
   configure: 'Creando la cuenta y la configuración', start: 'Arrancando', verify: 'Comprobando que responde',
   restore: 'Recuperando el estado', stop: 'Deteniendo', update: 'Instalando la nueva versión',
   remove: 'Quitando los paquetes'};
-const appFailures = {
-  plan_changed: 'El disco o Samba han cambiado desde la vista previa. Vuelve a empezar.',
-  app_foreign: 'Samba ya está instalado por otro medio. Confitura no lo modifica.',
-  disk_missing: 'El disco de Biblioteca no está montado.',
+const appInfo = {
+  samba: {name: 'Samba', disk: 'Biblioteca', port: 445, secret: 'Contraseña de las carpetas',
+    kept: 'Tus archivos, la configuración y la cuenta se conservan.',
+    removal: 'Las carpetas dejarán de verse en la red.'},
+  transmission: {name: 'Transmission', disk: 'Descargas', port: 9091, secret: 'Contraseña de Transmission',
+    kept: 'Tus descargas y la configuración se conservan.',
+    removal: 'Las descargas se detendrán.'}};
+const appFailures = ({name, disk, port}) => ({
+  plan_changed: 'El disco o ' + name + ' han cambiado desde la vista previa. Vuelve a empezar.',
+  app_foreign: name + ' ya está instalado por otro medio. Confitura no lo modifica.',
+  disk_missing: 'El disco de ' + disk + ' no está montado.',
   account_exists: 'Ya existe en el equipo un usuario llamado «familia» que no es de Confitura.',
-  port_busy: 'Otro programa usa ya el puerto 445.',
+  port_busy: 'Otro programa usa ya el puerto ' + port + '.',
   no_space: 'No hay espacio suficiente en el disco del sistema. Hacen falta 300 MB.',
-  packages_unavailable: 'No se encuentran los paquetes de Samba o entran en conflicto con otros instalados. Revisa la conexión a Internet.',
+  packages_unavailable: 'No se encuentran los paquetes de ' + name + ' o entran en conflicto con otros instalados. Revisa la conexión a Internet.',
   download_failed: 'No se han podido descargar los paquetes. Revisa la conexión a Internet. Si el equipo se está actualizando, espera a que termine.',
   install_failed: 'La instalación de los paquetes no ha terminado.',
-  config_failed: 'La configuración de Samba no es la esperada.',
-  account_failed: 'No se ha podido crear la cuenta de las carpetas compartidas.',
-  folder_failed: 'No se ha podido preparar la carpeta Biblioteca.',
-  start_failed: 'Samba no arranca.',
+  config_failed: 'La configuración de ' + name + ' no es la esperada.',
+  account_failed: 'No se ha podido preparar la cuenta.',
+  folder_failed: 'No se ha podido preparar la carpeta ' + disk + '.',
+  start_failed: name + ' no arranca.',
   save_failed: 'No se ha podido guardar la petición.',
-  app_absent: 'Samba no está instalado.',
-  stop_failed: 'Samba no se detiene.',
+  app_absent: name + ' no está instalado.',
+  stop_failed: name + ' no se detiene.',
   update_unavailable: 'No se han podido consultar las actualizaciones. Revisa la conexión a Internet. Si el equipo se está actualizando, espera a que termine.',
   update_failed: 'La actualización de los paquetes no ha terminado.',
-  remove_blocked: 'Otro programa instalado necesita Samba. Desinstálalo antes.',
+  remove_blocked: 'Otro programa instalado necesita ' + name + '. Desinstálalo antes.',
   remove_failed: 'No se ha podido desinstalar.',
-  interrupted: 'Se interrumpió, por ejemplo por un corte de luz.'};
-const appRecoveries = {not_needed: 'No se ha cambiado nada.', restored: 'Se ha recuperado el estado anterior.',
-  repeat: 'Samba ha quedado detenido. Puedes repetir la operación.',
-  running: 'Samba sigue en marcha.',
-  disk: 'Samba volverá a arrancar cuando se monte el disco de Biblioteca.',
-  password: 'Samba sigue en marcha, pero la contraseña puede ser ya la nueva. Repite el cambio.',
-  manual: 'Hay que revisarlo por SSH: sudo journalctl -u confitura-app.service -n 50'};
-const appActionsDone = {
-  start: ['Iniciando Samba', 'Samba está en marcha', ''],
-  stop: ['Deteniendo Samba', 'Samba está detenido', '\nSeguirá así al reiniciar, hasta que lo inicies.'],
-  update: ['Actualizando Samba', 'Samba está actualizado', ''],
-  remove: ['Desinstalando Samba', 'Samba está desinstalado', '\nTus archivos, la configuración y la cuenta se conservan.']};
+  interrupted: 'Se interrumpió, por ejemplo por un corte de luz.'});
+const appRecoveries = ({name, disk}) => ({not_needed: 'No se ha cambiado nada.', restored: 'Se ha recuperado el estado anterior.',
+  repeat: name + ' ha quedado detenido. Puedes repetir la operación.',
+  running: name + ' sigue en marcha.',
+  disk: name + ' volverá a arrancar cuando se monte el disco de ' + disk + '.',
+  password: name + ' sigue en marcha, pero la contraseña puede ser ya la nueva. Repite el cambio.',
+  manual: 'Hay que revisarlo por SSH: sudo journalctl -u confitura-app.service -n 50'});
+const appActionsDone = ({name, kept}) => ({
+  start: ['Iniciando ' + name, name + ' está en marcha', ''],
+  stop: ['Deteniendo ' + name, name + ' está detenido', '\nSeguirá así al reiniciar, hasta que lo inicies.'],
+  update: ['Actualizando ' + name, name + ' está actualizado', ''],
+  remove: ['Desinstalando ' + name, name + ' está desinstalado', '\n' + kept]});
 const isAppJob = job => job.operation.startsWith('app.');
 
 function showAppJob(job) {
   notice('', ui.avisoApps);
   const when = job.finished_at && new Date(job.finished_at * 1000).toLocaleString('es');
   const host = location.hostname;
-  const [doing, done, detail] = appActionsDone[job.summary?.action] || ['Instalando Samba', 'Samba está listo',
-    '\nEn Windows abre \\\\' + host + '\\Biblioteca y en Mac smb://' + host + '/Biblioteca' +
-    '\nEl usuario es familia, con la contraseña que has elegido.'];
+  const id = job.summary?.app === 'transmission' ? 'transmission' : 'samba';
+  const info = appInfo[id];
+  const ready = id === 'samba' ? '\nEn Windows abre \\\\' + host + '\\Biblioteca y en Mac smb://' + host + '/Biblioteca'
+    : '\nAbre http://' + host + ':9091/ en tu navegador.';
+  const [doing, done, detail] = appActionsDone(info)[job.summary?.action] || ['Instalando ' + info.name,
+    info.name + ' está listo', ready + '\nEl usuario es familia, con la contraseña que has elegido.'];
   if (jobId) ui.trabajoApps.textContent = doing + ' · ' + (appSteps[job.step] || 'Empezando') +
     '…\nPuede tardar varios minutos. No apagues la Raspberry.';
   else if (job.state === 'succeeded') ui.trabajoApps.textContent = done + ' · ' + when + detail;
   else ui.trabajoApps.textContent = doing + ': ha fallado · ' + when +
-    '\n' + (appFailures[job.error] || 'Error interno.') + '\n' + appRecoveries[job.recovery];
+    '\n' + (appFailures(info)[job.error] || 'Error interno.') + '\n' + appRecoveries(info)[job.recovery];
 }
 
 const settingSteps = {check: 'Revisando', zone: 'Cambiando la zona horaria', hosts: 'Cambiando el nombre',
@@ -995,10 +1005,15 @@ async function previewInstall(id) {
   // Repetir la petición tras un corte de red devuelve el mismo trabajo.
   installing = {app: id, plan_id, request_id: crypto.randomUUID()};
   ui.instalacionTitulo.textContent = app.installed ? 'Cambiar la contraseña de ' + app.name : 'Instalar ' + app.name;
-  ui.instalacionDetalle.textContent = 'Se compartirá ' + app.share + ' (' + app.path + ') con el usuario ' + app.user +
-    '.\nSolo se podrá abrir desde tu red y con contraseña. Las copias no se comparten.' +
-    '\nLo que se borre desde la red se guarda 30 días en la carpeta «Papelera de Confitura».' +
-    (app.installed ? '\nSe cerrarán las conexiones abiertas.' : '');
+  const reconnect = app.installed ? '\nSe cerrarán las conexiones abiertas.' : '';
+  ui.instalacionDetalle.textContent = (id === 'samba'
+    ? 'Se compartirá ' + app.share + ' (' + app.path + ') con el usuario ' + app.user +
+      '.\nSolo se podrá abrir desde tu red y con contraseña. Las copias no se comparten.' +
+      '\nLo que se borre desde la red se guarda 30 días en la carpeta «Papelera de Confitura».'
+    : 'Se descargará en ' + app.path + '. La interfaz web, en el puerto ' + app.port + ', pedirá el usuario ' + app.user +
+      '.\nSolo se podrá abrir desde tu red. La contraseña viaja sin cifrar: no la uses en otro sitio.' +
+      '\nEsas descargas todavía no se ven desde las carpetas compartidas.') + reconnect;
+  ui.claveEtiqueta.textContent = appInfo[id].secret;
   ui.instalacionAviso.textContent = warnings.join('\n');
   ui.instalarApp.textContent = app.installed ? 'Cambiar contraseña' : 'Instalar ' + app.name;
   ui.instalacion.hidden = false;
@@ -1095,6 +1110,10 @@ async function previewApps() {
         add('Desinstalar…', () => {
           clearInstall();
           notice('', ui.avisoApps);
+          const info = appInfo[app.id];
+          ui.retiradaTitulo.textContent = 'Desinstalar ' + info.name;
+          ui.retiradaTexto.textContent = info.removal + ' ' + info.kept + ' Si lo instalas otra vez, tendrás que elegir una contraseña.';
+          ui.desinstalar.textContent = 'Desinstalar ' + info.name;
           ui.retirada.hidden = false;
           ui.desinstalar.onclick = manage('remove');
           ui.cancelarRetirada.focus();
