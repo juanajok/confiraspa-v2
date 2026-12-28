@@ -395,6 +395,15 @@ async function test() {
     else assert.doesNotMatch(alarms(), /parches|reiniciar/);
   }
   delete sample.patches;
+  // Las imágenes actuales de Raspberry Pi OS no publican el límite térmico.
+  sample.alerts.thermal_limit = null;
+  await send();
+  assert.equal(ui.b1.className, 'ok');
+  assert.equal(ui.limite.textContent, 'No disponible');
+  sample.alerts.undervoltage = null;
+  await send();
+  assert.equal(ui.b1.className, 'unknown');
+  sample.alerts = {undervoltage: false, thermal_limit: false};
   sample.root_disk.used_bytes = 850;
   await send();
   assert.match(alarms(), /^Queda poco espacio.*85 %/);

@@ -54,7 +54,7 @@ Las franjas se leen de arriba abajo. La leyenda da el resultado por escrito. Las
 
 | Franja | Qué comprueba |
 | --- | --- |
-| Sistema | Temperatura de CPU desde 80 °C, umbral de aviso del panel. Alarma de baja tensión del [controlador de la Pi](https://github.com/raspberrypi/linux/blob/rpi-6.12.y/drivers/hwmon/raspberrypi-hwmon.c) y limitación térmica activa de cpufreq cuando Linux publica esos sensores. La frecuencia instantánea por sí sola puede bajar en reposo. |
+| Sistema | Temperatura de CPU desde 80 °C, umbral de aviso del panel. Alarma de baja tensión del [controlador de la Pi](https://github.com/raspberrypi/linux/blob/rpi-6.12.y/drivers/hwmon/raspberrypi-hwmon.c) y limitación térmica activa de cpufreq cuando Linux publica esos sensores. Los kernels actuales de Raspberry Pi OS no publican la segunda en Pi 3, 4 ni 5: el panel la muestra como «No disponible» y el calor se vigila con la temperatura. La frecuencia instantánea por sí sola puede bajar en reposo. |
 | Red | Al menos una interfaz distinta de loopback con enlace y dirección IPv4 o IPv6. Incluye interfaces virtuales. No comprueba Internet ni la accesibilidad desde otro equipo. |
 | Servicios | Confitura, SSH, Samba, Plex, Transmission, Sonarr y Radarr si están instalados. Se comprueba la unidad de systemd. La respuesta de la aplicación queda fuera de esta prueba. |
 | Mantenimiento | Temporizadores de APT para actualización de índices y paquetes. Si la copia diaria está activada, avisa cuando el último intento falla o cuando pasan más de 48 horas sin completar ninguna. |
