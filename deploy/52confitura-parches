@@ -1,0 +1,7 @@
+// Parches de seguridad automáticos, activados por Confitura.
+// Para desactivarlos, crea /etc/apt/apt.conf.d/99local con
+//   APT::Periodic::Unattended-Upgrade "0";
+// Los orígenes permitidos son los de Debian, en 50unattended-upgrades. Los paquetes del
+// repositorio de Raspberry Pi (núcleo y firmware) no se instalan solos. No se reinicia solo.
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";

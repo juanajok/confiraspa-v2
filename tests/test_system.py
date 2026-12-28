@@ -1,10 +1,11 @@
 import json
+import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from confitura.system import snapshot
+from confitura.system import _patches, snapshot
 
 
 class SystemTests(unittest.TestCase):
@@ -24,6 +25,20 @@ class SystemTests(unittest.TestCase):
             "total_bytes": 1048576, "available_bytes": 262144
         })
         self.assertGreater(result["root_disk"]["total_bytes"], 0)
+
+    def test_patches(self):
+        self.assertEqual(_patches(self.proc), {"enabled": False, "last": None, "late": False, "reboot": False})
+        for path in ("usr/bin/unattended-upgrade", "var/lib/apt/periodic/upgrade-stamp", "run/reboot-required"):
+            (self.proc / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.proc / path).write_text("")
+        with patch("confitura.system._read_command", return_value="upgrade='1'\nlists='1'\n"):
+            result = _patches(self.proc)
+            self.assertEqual((result["enabled"], result["late"], result["reboot"]), (True, False, True))
+            os.utime(self.proc / "var/lib/apt/periodic/upgrade-stamp", (0, 0))
+            self.assertTrue(_patches(self.proc)["late"])
+        for output, enabled in (("upgrade='0'\nlists='1'\n", False), ("lists='1'\n", False), ("", None)):
+            with patch("confitura.system._read_command", return_value=output):
+                self.assertIs(_patches(self.proc)["enabled"], enabled, output)
 
     @patch("confitura.system.socket.gethostname", side_effect=OSError)
     def test_unavailable_fields_are_independent(self, _hostname):

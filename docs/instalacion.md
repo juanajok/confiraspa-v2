@@ -199,6 +199,14 @@ Para ver por qué ha fallado
 sudo journalctl -u confitura-app.service -u smbd.service -n 50 --no-pager
 ```
 
+## Parches de seguridad
+
+El instalador activa `unattended-upgrades`. Cada día la Raspberry instala sola las actualizaciones de seguridad y las revisiones de Debian. El panel muestra el estado en las tareas programadas y avisa si están desactivados, llevan más de tres días sin ejecutarse o falta reiniciar.
+
+- **No se incluyen los paquetes del repositorio de Raspberry Pi**, entre ellos el núcleo y el firmware. Para esos sigue haciendo falta `sudo apt update && sudo apt full-upgrade` por SSH de vez en cuando.
+- **La Raspberry no se reinicia sola.**
+- Para desactivarlos, crea `/etc/apt/apt.conf.d/99local` con `APT::Periodic::Unattended-Upgrade "0";`. Repetir el instalador no borra ese archivo.
+
 ## Actualizar Confitura
 
 Todavía no se ha publicado ninguna versión: hasta entonces no hay nada que actualizar y el panel puede indicar que falta la clave de comprobación.

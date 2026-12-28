@@ -124,6 +124,28 @@ def _zram(proc):
     return {"total_bytes": total, "used_bytes": used}
 
 
+# Sin una pasada en este tiempo, los parches se dan por atrasados.
+PATCHES_LATE = 3 * 24 * 3600
+
+
+def _patches(root):
+    """Parches automáticos: si están activados, la última pasada y si piden reiniciar."""
+    enabled = False
+    if (root / "usr/bin/unattended-upgrade").exists():
+        output = _read_command("/usr/bin/apt-config", "shell", "upgrade", "APT::Periodic::Unattended-Upgrade",
+                               "lists", "APT::Periodic::Update-Package-Lists")
+        values = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
+        # apt-config omite lo que no está definido.
+        enabled = all(values.get(key, "'0'") not in ("'0'", "''") for key in ("upgrade", "lists")) if output else None
+    try:
+        last = int((root / "var/lib/apt/periodic/upgrade-stamp").stat().st_mtime)
+    except OSError:
+        last = None
+    return {"enabled": enabled, "last": last,
+            "late": bool(enabled and last is not None and time.time() - last > PATCHES_LATE),
+            "reboot": (root / "run/reboot-required").exists()}
+
+
 def snapshot(proc: Path = Path("/proc"), root: Path = Path("/")) -> dict:
     """Una lectura fallida deja su campo a null y conserva las demás."""
     try:
@@ -143,6 +165,7 @@ def snapshot(proc: Path = Path("/proc"), root: Path = Path("/")) -> dict:
         "interfaces": interfaces,
         "sample_seconds": time.monotonic(),
         "services": _services(root),
+        "patches": _patches(root),
         "alerts": _alerts(sys),
         "model": _text(proc / "device-tree/model"),
         "revision": _revision(proc),
